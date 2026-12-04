@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { searchPassages } from "../services/searchService";
+import { isSearchMode, searchPassages, SEARCH_MODES } from "../services/searchService";
 import { answerFromPassages, describeAnswerError, standaloneQuestion, type Turn } from "../services/answerService";
 
 const MAX_QUERY_CHARS = 5000;
@@ -18,15 +18,17 @@ function readQuery(req: Request) {
   if (query.length > MAX_QUERY_CHARS) return { error: `Text is too long (limit ${MAX_QUERY_CHARS} characters)` };
 
   const k = Math.min(Math.max(Math.floor(Number(req.body.k)) || DEFAULT_K, 1), MAX_K);
-  return { query, k };
+  const mode = req.body.mode ?? "hybrid";
+  if (!isSearchMode(mode)) return { error: `mode must be one of: ${SEARCH_MODES.join(", ")}` };
+  return { query, k, mode };
 }
 
 export async function searchController(req: Request, res: Response) {
-  const { query, k, error } = readQuery(req);
+  const { query, k, mode, error } = readQuery(req);
   if (error !== undefined) return res.status(400).json({ error });
 
   try {
-    return res.json(await searchPassages(query, k));
+    return res.json(await searchPassages(query, k, mode));
   } catch (err) {
     console.error("Search failed:", err);
     return res.status(502).json({ error: "Search is unavailable. Is the ML service running?" });
@@ -51,7 +53,7 @@ function readHistory(req: Request) {
 }
 
 export async function askController(req: Request, res: Response) {
-  const { query, k, error } = readQuery(req);
+  const { query, k, mode, error } = readQuery(req);
   if (error !== undefined) return res.status(400).json({ error });
   const { history, error: historyError } = readHistory(req);
   if (historyError !== undefined) return res.status(400).json({ error: historyError });
@@ -69,7 +71,7 @@ export async function askController(req: Request, res: Response) {
 
   let search;
   try {
-    search = await searchPassages(searchQuery, k);
+    search = await searchPassages(searchQuery, k, mode);
   } catch (err) {
     console.error("Search failed:", err);
     return res.status(502).json({ error: "Search is unavailable. Is the ML service running?" });

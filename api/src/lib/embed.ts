@@ -52,6 +52,24 @@ export async function searchVectors(
   return (await res.json()) as { results: SearchHit[][]; indexed: number };
 }
 
+export type KeywordSearch = { terms: string[]; matched: number; results: SearchHit[]; indexed: number };
+
+// Finds the k chunks that share the most, and the rarest, words with the text (BM25). Also returns
+// the words it searched for and how many chunks contain at least one of them
+export async function searchKeywords(text: string, k: number): Promise<KeywordSearch> {
+  const res = await fetch(`${ML_URL}/keyword-search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, k }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`ML service /keyword-search failed with status ${res.status}`);
+  }
+
+  return (await res.json()) as KeywordSearch;
+}
+
 // Rebuilds the in-memory search index after chunks change. Doesn't throw: the database write
 // already succeeded, and the index catches up on the next rebuild or ML restart
 export async function refreshIndex() {

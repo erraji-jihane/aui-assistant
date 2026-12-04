@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sentence_transformers import SentenceTransformer
 
-from search_index import EMBEDDING_DIMS, VectorIndex
+from search_index import EMBEDDING_DIMS, SearchIndex
 
 load_dotenv()
 
@@ -14,7 +14,7 @@ logger = logging.getLogger("uvicorn.error")
 
 # Load once at startup, not on every request (loading takes seconds)
 model = SentenceTransformer("all-MiniLM-L6-v2")
-index = VectorIndex()
+index = SearchIndex()
 
 
 @asynccontextmanager
@@ -53,6 +53,18 @@ class SearchResponse(BaseModel):
     indexed: int
 
 
+class KeywordSearchRequest(BaseModel):
+    text: str = Field(min_length=1)
+    k: int = Field(default=5, ge=1, le=50)
+
+
+class KeywordSearchResponse(BaseModel):
+    terms: list[str]  # the words searched for: lowercased, plurals folded, stopwords dropped
+    matched: int  # how many chunks contain at least one of them
+    results: list[SearchHit]  # ranked by BM25 score
+    indexed: int
+
+
 class ReindexResponse(BaseModel):
     indexed: int
 
@@ -86,6 +98,13 @@ def search(request: SearchRequest):
     if any(len(vector) != EMBEDDING_DIMS for vector in request.vectors):
         raise HTTPException(status_code=422, detail=f"Vectors must have {EMBEDDING_DIMS} numbers")
     return {"results": index.search(request.vectors, request.k), "indexed": index.size}
+
+
+@app.post("/keyword-search", response_model=KeywordSearchResponse)
+def keyword_search(request: KeywordSearchRequest):
+    if index.size is None:
+        raise HTTPException(status_code=503, detail="Search index is not loaded")
+    return {**index.keyword_search(request.text, request.k), "indexed": index.size}
 
 
 @app.post("/reindex", response_model=ReindexResponse)

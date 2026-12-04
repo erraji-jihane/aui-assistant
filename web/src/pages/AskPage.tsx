@@ -8,9 +8,11 @@ import {
   CornerDownRight,
   Hash,
   Loader2,
+  Merge,
   MessageSquarePlus,
   Scissors,
   Search,
+  TextSearch,
 } from "lucide-react";
 import {
   API_URL,
@@ -55,8 +57,16 @@ function answerText(answer: Answer) {
   return answer.parts.map((part) => part.text).join("");
 }
 
+const COMBINED_TEXT = {
+  hybrid: "Passages both searches chose come first, then the best of each",
+  meaning: "Ranked by meaning only",
+  keywords: "Ranked by keywords only",
+};
+
 function processingSteps(data: SearchResponse): PipelineStep[] {
   const { processing: p, results } = data;
+  // Turns saved before keyword search existed have no keyword fields
+  const terms = p.keywordTerms ?? [];
   return [
     {
       icon: <Hash size={18} />,
@@ -72,15 +82,21 @@ function processingSteps(data: SearchResponse): PipelineStep[] {
     },
     {
       icon: <Binary size={18} />,
-      title: p.chunked ? "Vectors" : "Vector",
-      result: `${p.parts} × ${p.dims}`,
-      text: `${p.dims} numbers that capture the meaning`,
+      title: "Meaning search",
+      result: `${p.indexed} compared`,
+      text: `${p.chunked ? "Each part's" : "Its"} ${p.dims}-number vector against every passage's vector`,
     },
     {
-      icon: <Search size={18} />,
-      title: "Closest passages",
-      result: `${results.length} of ${p.indexed}`,
-      text: `Compared with every passage in ${p.tookMs} ms`,
+      icon: <TextSearch size={18} />,
+      title: "Keyword search",
+      result: `${p.keywordMatches ?? 0} ${p.keywordMatches === 1 ? "match" : "matches"}`,
+      text: terms.length > 0 ? `Passages with the words: ${terms.join(", ")}` : "No distinctive words to look for",
+    },
+    {
+      icon: <Merge size={18} />,
+      title: "Combined",
+      result: `Top ${results.length}`,
+      text: `${COMBINED_TEXT[p.mode ?? "meaning"]}, in ${p.tookMs} ms`,
     },
   ];
 }
@@ -124,6 +140,25 @@ function AnswerCard(props: { answer: Answer; onCite: (passage: number) => void }
   );
 }
 
+// Where each search ranked the passage. Missing on turns saved before keyword search existed
+function FoundBy(props: { ranks?: SearchResult["ranks"] }) {
+  const { ranks } = props;
+  if (!ranks) return null;
+  const found = [
+    { rank: ranks.meaning, label: "Meaning", title: "Rank in the search by meaning (embeddings)" },
+    { rank: ranks.keywords, label: "Keywords", title: "Rank in the search by keywords (BM25)" },
+  ].filter((search) => search.rank !== null);
+  return (
+    <span className="hidden shrink-0 gap-2 text-xs text-muted sm:flex">
+      {found.map((search) => (
+        <span key={search.label} title={search.title}>
+          {search.label} <span className="tabular-nums">#{search.rank}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function ResultCard(props: { result: SearchResult; rank: number; anchor: string }) {
   const { result } = props;
   const [open, setOpen] = useState(false);
@@ -134,6 +169,7 @@ function ResultCard(props: { result: SearchResult; rank: number; anchor: string 
         <span className="min-w-0 flex-1 truncate font-medium" title={result.filename}>
           {result.filename}
         </span>
+        <FoundBy ranks={result.ranks} />
         <span className="shrink-0 rounded-md bg-forest-light px-2 py-0.5 text-xs tabular-nums text-forest" title="Cosine similarity, from 0 (unrelated) to 1 (identical)">
           {result.score.toFixed(2)}
         </span>

@@ -65,17 +65,26 @@ export type InspectReport = {
 };
 
 // POST /api/search
+// hybrid (the default): by meaning and by keywords, merged. The other two run one search alone
+export type SearchMode = "hybrid" | "meaning" | "keywords";
+
 export type SearchResult = {
   chunkId: string;
   chunkIndex: number;
   documentId: string;
   filename: string;
   content: string;
+  // Cosine similarity with the searched text
   score: number;
+  // BM25 score, or null when the passage shares no searched word
+  keywordScore: number | null;
+  // Where each search ranked the passage, from 1, or null when outside that search's top 50
+  ranks: { meaning: number | null; keywords: number | null };
 };
 
 export type SearchResponse = {
   processing: {
+    mode: SearchMode;
     tokens: number;
     maxTokens: number;
     chunked: boolean;
@@ -83,6 +92,9 @@ export type SearchResponse = {
     dims: number;
     embedding: number[];
     indexed: number;
+    // The words the keyword search looked for (lowercased, without stopwords), and how many passages contain one
+    keywordTerms: string[];
+    keywordMatches: number;
     tookMs: number;
   };
   results: SearchResult[];
