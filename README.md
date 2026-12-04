@@ -19,14 +19,14 @@ Personal project in active development, started October 2026.
 | M0 | Full stack runs locally (React, Express, FastAPI, Postgres) | Done |
 | M1 | Ingestion: upload → extract text → chunk → embed → store | Done |
 | | Document inspector (chunk, token and embedding diagnostics) | Done |
-| M2 | Retrieval with FAISS + student chat UI | In progress (semantic search and the Ask page work; LLM answers and chat next) |
+| M2 | Retrieval with FAISS + student chat UI | In progress (search and answers with cited sources are built; multi-turn chat next) |
 | M3 | HNSW from scratch replaces FAISS | Planned |
 | M4 | Evaluation view (recall@k, MRR) | Planned |
 | M5 | HNSW vs FAISS benchmark | Planned |
 | M6 | Configuration study with Benjamini–Hochberg correction | Planned |
 | M7 | Public deployment | To do (database ready) |
 
-**Not built yet:** answers written by an LLM, the multi-turn chat, HNSW, evaluation and deployment. Today the app ingests documents and finds the passages closest to a question, but it doesn't write an answer yet, and retrieval quality hasn't been measured yet.
+**Not built yet:** the multi-turn chat, HNSW, evaluation and deployment. Today the app ingests documents, finds the passages closest to a question, and writes an answer that cites them. Retrieval quality hasn't been measured yet.
 
 **Deployment plan (to do):**
 - [x] PostgreSQL on Neon, migrations applied
@@ -42,6 +42,8 @@ Personal project in active development, started October 2026.
         ▼
  API server (Node.js, Express, Prisma)  ──────►  PostgreSQL
         │  HTTP / JSON                           documents, chunks, embeddings
+        ├──────────────────────────────────────►  Claude API (Haiku 5.5)
+        │                                          writes the answer from the passages
         ▼
  ML service (Python, FastAPI, sentence-transformers)
     /embed      text → 384-dim normalized vectors (all-MiniLM-L6-v2)
@@ -68,7 +70,10 @@ Personal project in active development, started October 2026.
 2. **Chunk only if needed:** a question fits the model, so it's embedded whole. Text past the 256-token limit is split with the same chunker as documents, because the model would otherwise ignore everything after the limit.
 3. **Embed:** the same model as ingestion, because vectors from different models can't be compared.
 4. **Search:** FAISS compares each vector with every stored passage (exact search). When a long text was split, a passage keeps its best score across the parts.
-5. **Return:** Express looks up the winning chunk IDs in Postgres and adds the text and the document name.
+5. **Look up:** Express finds the winning chunk IDs in Postgres and adds the text and the document name.
+6. **Answer:** the passages and the question go to Claude. Each passage is sent as its own document with the Citations feature on, so the response quotes the exact text it used and points back to that passage.
+
+If the answer can't be written (no API key, or the API is unreachable), the page still shows the passages.
 
 Postgres stays the source of truth and the FAISS index is a copy of it in memory, so every upload, re-process and delete triggers a rebuild.
 
@@ -94,7 +99,7 @@ Requirements: Node.js 20+, Python 3.11+, PostgreSQL.
 ```bash
 cd api
 npm install
-cp .env.example .env        # then set DATABASE_URL
+cp .env.example .env        # then set DATABASE_URL and ANTHROPIC_API_KEY
 npx prisma migrate dev      # creates the tables
 npm run dev
 ```
@@ -118,14 +123,15 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173, upload a PDF, then search it from the Ask page. `GET http://localhost:4000/api/health` reports whether the API and the ML service are both up.
+Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. `GET http://localhost:4000/api/health` reports whether the API and the ML service are both up.
 
 ## API
 
 | Method | Endpoint | What it does |
 |---|---|---|
 | `GET` | `/api/health` | Health of the API and the ML service |
-| `POST` | `/api/search` | Find the closest passages (JSON: `query`, optional `k`), and report how the text was processed |
+| `POST` | `/api/ask` | Find the closest passages and write an answer that cites them (JSON: `query`, optional `k`) |
+| `POST` | `/api/search` | Find the closest passages only, and report how the text was processed |
 | `POST` | `/api/upload` | Upload a PDF or text file (form field `file`): extract, chunk, embed, store |
 | `GET` | `/api/documents` | List documents with their chunk counts |
 | `GET` | `/api/documents/:id` | Short summary of one document |
@@ -146,4 +152,4 @@ docs/   Product requirements (PRD.md)
 
 ## Tech stack
 
-TypeScript, React 19, Vite, Tailwind CSS · Node.js, Express 5, Prisma 6, multer, pdf-parse · PostgreSQL · Python, FastAPI, sentence-transformers (all-MiniLM-L6-v2), FAISS. Coming in M3: an HNSW index written from scratch.
+TypeScript, React 19, Vite, Tailwind CSS · Node.js, Express 5, Prisma 6, multer, pdf-parse · PostgreSQL · Python, FastAPI, sentence-transformers (all-MiniLM-L6-v2), FAISS · Claude API (Haiku 5.5, Citations). Coming in M3: an HNSW index written from scratch.

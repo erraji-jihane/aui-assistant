@@ -1,7 +1,8 @@
 import { Router } from "express";
-import { searchController } from "../controllers/searchController";
+import { askController, searchController } from "../controllers/searchController";
 
 const router = Router();
 router.post("/search", searchController);
+router.post("/ask", askController);
 
 export default router;

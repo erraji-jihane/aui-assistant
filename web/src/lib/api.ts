@@ -88,6 +88,21 @@ export type SearchResponse = {
   results: SearchResult[];
 };
 
+// POST /api/ask: the same search, plus an answer written from the passages
+export type Answer = {
+  // `passage` is a position in `results`
+  parts: { text: string; citations: { passage: number; quote: string }[] }[];
+  truncated: boolean;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+};
+
+export type AskResponse = SearchResponse & {
+  answer: Answer | null;
+  answerError: string | null;
+};
+
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;

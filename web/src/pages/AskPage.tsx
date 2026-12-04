@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { AlertCircle, ArrowRight, Binary, ChevronDown, Hash, Loader2, Scissors, Search } from "lucide-react";
-import { API_URL, type SearchResponse, type SearchResult } from "../lib/api";
+import { API_URL, type Answer, type AskResponse, type SearchResponse, type SearchResult } from "../lib/api";
 import { VectorStrip } from "../components/charts";
 import { Pipeline, type PipelineStep } from "../components/Pipeline";
 
@@ -36,11 +36,44 @@ function processingSteps(data: SearchResponse): PipelineStep[] {
   ];
 }
 
+function AnswerCard(props: { answer: Answer }) {
+  const { answer } = props;
+
+  const scrollToPassage = (rank: number) =>
+    document.getElementById(`passage-${rank}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  return (
+    <section className="rounded-xl bg-white p-6">
+      <h2 className="mb-2 text-sm font-semibold text-muted">Answer</h2>
+      <p className="whitespace-pre-wrap text-[15px] leading-relaxed">
+        {answer.parts.map((part, i) => (
+          <span key={i}>
+            {part.text}
+            {[...new Set(part.citations.map((c) => c.passage))].map((passage) => (
+              <button
+                key={passage}
+                type="button"
+                onClick={() => scrollToPassage(passage + 1)}
+                title={part.citations.find((c) => c.passage === passage)?.quote}
+                aria-label={`Source ${passage + 1}`}
+                className="mx-0.5 rounded bg-forest-light px-1.5 text-xs font-medium tabular-nums text-forest hover:bg-forest hover:text-cream"
+              >
+                {passage + 1}
+              </button>
+            ))}
+          </span>
+        ))}
+      </p>
+      {answer.truncated && <p className="mt-2 text-xs text-muted">This answer was cut off at the length limit.</p>}
+    </section>
+  );
+}
+
 function ResultCard(props: { result: SearchResult; rank: number }) {
   const { result } = props;
   const [open, setOpen] = useState(false);
   return (
-    <li className="rounded-xl bg-white p-5">
+    <li id={`passage-${props.rank}`} className="scroll-mt-4 rounded-xl bg-white p-5">
       <div className="flex items-center gap-3 text-sm">
         <span className="tabular-nums text-muted">{props.rank}</span>
         <span className="min-w-0 flex-1 truncate font-medium" title={result.filename}>
@@ -72,7 +105,7 @@ function ResultCard(props: { result: SearchResult; rank: number }) {
 
 function AskPage() {
   const [text, setText] = useState("");
-  const [data, setData] = useState<SearchResponse | null>(null);
+  const [data, setData] = useState<AskResponse | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
 
@@ -81,7 +114,7 @@ function AskPage() {
     setSearching(true);
     setError("");
     try {
-      const res = await fetch(`${API_URL}/api/search`, {
+      const res = await fetch(`${API_URL}/api/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query }),
@@ -119,8 +152,8 @@ function AskPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Ask</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          Search the official AUI documents by meaning, not by exact words. You get the passages closest to your question.
-          Written answers come next.
+          Ask a question about AUI. The answer comes only from the official documents, and each number links to the
+          passage it came from.
         </p>
       </div>
 
@@ -143,7 +176,7 @@ function AskPage() {
             className="inline-flex items-center gap-2 rounded-lg bg-forest px-4 py-2 text-sm font-medium text-cream hover:bg-forest-dark disabled:opacity-50"
           >
             {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
-            Search
+            Ask
           </button>
         </div>
       </form>
@@ -174,6 +207,13 @@ function AskPage() {
 
       {data && (
         <>
+          {data.answer && <AnswerCard answer={data.answer} />}
+          {data.answerError && (
+            <div className="flex items-center gap-2 rounded-lg bg-gold-light/60 px-3 py-2 text-sm">
+              <AlertCircle size={16} className="shrink-0 text-gold" /> {data.answerError}
+            </div>
+          )}
+
           <section>
             <h2 className="mb-3 text-sm font-semibold text-muted">What happened to your text</h2>
             <Pipeline layout="flow" steps={processingSteps(data)} />

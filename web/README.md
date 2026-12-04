@@ -4,7 +4,7 @@ The React frontend for AUI Assistant. See the [root README](../README.md) for th
 
 ## Pages
 
-- **Ask** (`#/ask`): write a question and get the closest passages. It also shows what happened to the text: token count, whether it was chunked, its vector, and how many passages were compared.
+- **Ask** (`#/ask`): write a question and get an answer whose numbered sources link to the passages it came from. It also shows what happened to the text: token count, whether it was chunked, its vector, and how many passages were compared.
 - **Knowledge base** (`#/`): upload PDFs by drag-and-drop or by browsing, see every document with its number of passages, and delete documents.
 - **Inspector** (`#/inspect/<documentId>`): how one document was processed.
   - **Overview:** the pipeline results (file → words → passages → vectors → searchable) and a chart of each passage's token count against the model's 256-token limit.
