@@ -7,6 +7,16 @@ import { embedTexts, refreshIndex } from "../lib/embed";
 export const CHUNK_SIZE = 120; // words per chunk
 export const CHUNK_OVERLAP = 20;
 
+// Dot leaders ("Switchboard.......... 9") cost the embedding model one token per dot, so one line of
+// the phone directory used ~100 tokens and the model never read most entries. A run of 4 or more
+// dots becomes a colon ("Switchboard: 9"), which keeps each name tied to its number. The dots are
+// part of the word before them, so word counts and chunk boundaries don't change
+const DOT_LEADER = /\.{4,}/g;
+
+export function cleanText(text: string) {
+  return text.replace(DOT_LEADER, ":");
+}
+
 export function chunkText(text: string): string[] {
   const words = text.split(/\s+/).filter(Boolean);
   const chunks: string[] = [];
@@ -19,9 +29,10 @@ export function chunkText(text: string): string[] {
   return chunks.length > 0 ? chunks : [""];
 }
 
-// Chunk and embed outside any transaction: the embedding call is slow
+// Clean, chunk and embed outside any transaction: the embedding call is slow. The stored document
+// text stays as extracted; only the chunks are cleaned, so re-processing applies the current rules
 async function buildChunks(text: string) {
-  const chunks = chunkText(text);
+  const chunks = chunkText(cleanText(text));
   const embeddings = await embedTexts(chunks);
   return chunks.map((content, index) => ({
     content,

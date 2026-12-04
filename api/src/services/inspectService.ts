@@ -1,6 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { countTokens } from "../lib/embed";
-import { CHUNK_OVERLAP, CHUNK_SIZE } from "./documentService";
+import { CHUNK_OVERLAP, CHUNK_SIZE, cleanText } from "./documentService";
 
 const EMBEDDING_MODEL = "all-MiniLM-L6-v2";
 const EMBEDDING_DIMS = 384;
@@ -134,8 +134,11 @@ export async function inspectDocument(id: string) {
       avgOverlapWords,
       meanSimPrev: sims.length ? round(average(sims)) : null,
       vectorBytes: embedded.length * EMBEDDING_DIMS * BYTES_PER_FLOAT,
-      // Chunked with different settings than the current ones (re-process to update)
-      outdated: maxWords > CHUNK_SIZE || (chunks.length > 1 && Math.abs(avgOverlapWords - CHUNK_OVERLAP) > 1),
+      // Chunked with different settings or text cleaning than the current ones (re-process to update)
+      outdated:
+        maxWords > CHUNK_SIZE ||
+        (chunks.length > 1 && Math.abs(avgOverlapWords - CHUNK_OVERLAP) > 1) ||
+        doc.chunks.some((c) => cleanText(c.content) !== c.content),
     },
     // Cosine similarity between every pair of chunks (vectors are normalized, so it's a dot product)
     similarity:

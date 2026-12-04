@@ -62,9 +62,10 @@ Personal project in active development, started October 2026.
 
 1. **Upload:** a PDF or text file (up to 20 MB) is received in memory with multer.
 2. **Extract:** the text is pulled out of the PDF. Scanned PDFs are rejected because they contain no text.
-3. **Chunk:** the text is split into 120-word passages, each repeating the last 20 words of the previous one, so no sentence is lost at a boundary.
-4. **Embed:** all passages go to the ML service in one request and come back as 384-number vectors, normalized so cosine similarity is a dot product.
-5. **Store:** the document and its passages are written in a single Postgres transaction, after the slow embedding call has finished.
+3. **Clean:** dot leaders ("Switchboard.......... 9") become a colon ("Switchboard: 9"), because the model counts every dot as a token. The stored text stays as extracted, so re-processing always applies the current rules.
+4. **Chunk:** the text is split into 120-word passages, each repeating the last 20 words of the previous one, so no sentence is lost at a boundary.
+5. **Embed:** all passages go to the ML service in one request and come back as 384-number vectors, normalized so cosine similarity is a dot product.
+6. **Store:** the document and its passages are written in a single Postgres transaction, after the slow embedding call has finished.
 
 ### Search pipeline
 
@@ -99,9 +100,10 @@ Postgres stays the source of truth and the two search indexes are a copy of it i
 | Chunk size | Student handbook: chunks cut off | Course catalog: chunks cut off |
 |---|---|---|
 | 200 words | 84 of 220 (38%) | 7 of 9 |
-| **120 words** (current) | **3 of 352 (0.9%)** | **0 of 14** |
+| 120 words | 3 of 352 (0.9%) | 0 of 14 |
+| **120 words, dot leaders collapsed** (current) | **1 of 352 (0.3%)** | |
 
-The 3 remaining handbook chunks are rows of table-of-contents dots and an opening-hours table, which contain nothing a student would ask about.
+Two of those 3 chunks were the phone directory, where dot leaders between each office and its extension cost one token per dot: 2,000 and 925 tokens, so the model read only the first entries. Collapsing each run of dots into a colon brought them to 179 and 183 tokens. The last chunk over the limit (282 tokens) loses only its tail, which the next chunk repeats as its overlap.
 
 **The document inspector** exists to catch problems like this. For every document it shows the pipeline results, each chunk's exact token count against the model's limit, the measured overlap, every embedding as a heat strip, and how similar consecutive chunks are. It can re-process a document with the current settings from its stored text.
 
@@ -109,12 +111,12 @@ The 3 remaining handbook chunks are rows of table-of-contents dots and an openin
 
 | Search | Exact lookups | Meaning questions | Total | MRR@5 |
 |---|---|---|---|---|
-| Meaning only (before) | 6 of 10 | 9 of 9 | 15 of 19 | 0.64 |
+| Meaning only (before) | 6 of 10 | 9 of 9 | 15 of 19 | 0.67 |
 | Keywords only | 8 of 10 | 5 of 9 | 13 of 19 | 0.51 |
 | Hybrid, merging each search's top 50 (the usual setting) | 5 of 10 | 9 of 9 | 14 of 19 | 0.61 |
-| **Hybrid, merging each search's top 5** (current) | **8 of 10** | **9 of 9** | **17 of 19** | **0.67** |
+| **Hybrid, merging each search's top 5** (current) | **9 of 10** | **9 of 9** | **18 of 19** | **0.70** |
 
-Merging deep lists let passages that both searches ranked around 30th outrank a passage one search ranked first, which is exactly the course-code or phone-number match hybrid search is for. Merging only each search's top k fixed that without losing any meaning question. The phone directory is where keywords help most: its dot leaders make it about 2,000 tokens long, so the embedding model never reads most of its entries, while BM25 reads every word. The set is small and written by hand, so these numbers are a sanity check. M4 will measure retrieval properly.
+Merging deep lists let passages that both searches ranked around 30th outrank a passage one search ranked first, which is exactly the course-code or phone-number match hybrid search is for. Merging only each search's top k fixed that without losing any meaning question. The phone directory is where keywords help most: a passage listing 20 offices and their extensions gets one vector for all of them, so a question about one office matches a dedicated section better, while BM25 matches the office's exact name. (Measured after collapsing dot leaders; before it, hybrid got 17 of 19.) The set is small and written by hand, so these numbers are a sanity check. M4 will measure retrieval properly.
 
 **Follow-ups are rewritten before they're searched, because on their own they find the wrong passages.** In a conversation about cars on campus, the follow-up "And what about freshmen?" searched as written returns course-level and attendance passages (top score 0.52). Rewritten as "What are the rules for having a car on campus as a freshman?", it returns the driving and parking regulations (top score 0.65).
 
