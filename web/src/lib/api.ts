@@ -99,9 +99,14 @@ export type Answer = {
 };
 
 export type AskResponse = SearchResponse & {
+  // What was actually searched: a follow-up is rewritten into a question that stands on its own
+  searchQuery: string;
   answer: Answer | null;
   answerError: string | null;
 };
+
+// One earlier exchange, sent back with a follow-up so the answer can use the conversation
+export type HistoryTurn = { question: string; answer: string };
 
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;

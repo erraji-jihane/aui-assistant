@@ -19,14 +19,14 @@ Personal project in active development, started October 2026.
 | M0 | Full stack runs locally (React, Express, FastAPI, Postgres) | Done |
 | M1 | Ingestion: upload → extract text → chunk → embed → store | Done |
 | | Document inspector (chunk, token and embedding diagnostics) | Done |
-| M2 | Retrieval with FAISS + student chat UI | In progress (search and answers with cited sources are built; multi-turn chat next) |
+| M2 | Retrieval with FAISS + student chat UI | Done (answers cite their sources, follow-up questions work) |
 | M3 | HNSW from scratch replaces FAISS | Planned |
 | M4 | Evaluation view (recall@k, MRR) | Planned |
 | M5 | HNSW vs FAISS benchmark | Planned |
 | M6 | Configuration study with Benjamini–Hochberg correction | Planned |
 | M7 | Public deployment | To do (database ready) |
 
-**Not built yet:** the multi-turn chat, HNSW, evaluation and deployment. Today the app ingests documents, finds the passages closest to a question, and writes an answer that cites them. Retrieval quality hasn't been measured yet.
+**Not built yet:** HNSW, evaluation and deployment. Today the app ingests documents, finds the passages closest to a question, writes an answer that cites them, and keeps the conversation going with follow-up questions. Retrieval quality hasn't been measured yet.
 
 **Deployment plan (to do):**
 - [x] PostgreSQL on Neon, migrations applied
@@ -43,6 +43,7 @@ Personal project in active development, started October 2026.
  API server (Node.js, Express, Prisma)  ──────►  PostgreSQL
         │  HTTP / JSON                           documents, chunks, embeddings
         ├──────────────────────────────────────►  Claude API (Haiku 5.5)
+        │                                          rewrites follow-ups for search,
         │                                          writes the answer from the passages
         ▼
  ML service (Python, FastAPI, sentence-transformers)
@@ -54,7 +55,7 @@ Personal project in active development, started October 2026.
 
 - **API server** (`api/`): handles uploads, PDF text extraction, chunking, and all database access through Prisma. It calls the ML service over HTTP.
 - **ML service** (`ml/`): a Python service, because the embedding model, FAISS and the HNSW index all live in the Python ecosystem. It loads the model once at startup, embeds a whole document's chunks in one batched request, and keeps the search index in memory, built from Postgres.
-- **Web** (`web/`): an Ask page (semantic search), a knowledge-base page (upload, list, delete), and an inspector that shows how each document was processed.
+- **Web** (`web/`): an Ask page (a conversation with cited answers), a knowledge-base page (upload, list, delete), and an inspector that shows how each document was processed.
 
 ### Ingestion pipeline
 
@@ -75,6 +76,15 @@ Personal project in active development, started October 2026.
 
 If the answer can't be written (no API key, or the API is unreachable), the page still shows the passages.
 
+### Follow-up questions
+
+The Ask page is a conversation. The browser keeps it (in the tab's session storage) and sends the earlier turns with each new question, so the API stays stateless.
+
+1. **Rewrite for search:** a follow-up such as "And what about freshmen?" is rewritten by Claude, using the conversation, into a question that stands on its own ("What are the rules for having a car on campus as a freshman?"). That question is what gets embedded and searched. The page shows it under the question.
+2. **Answer with context:** the earlier turns go to Claude as plain messages, and only the latest question carries the passages as cited documents, so each citation still points to a passage on the page.
+
+Only the last 6 turns are sent. Long pasted text isn't rewritten, and if the rewrite fails the question is searched as written.
+
 Postgres stays the source of truth and the FAISS index is a copy of it in memory, so every upload, re-process and delete triggers a rebuild.
 
 ## Engineering notes
@@ -89,6 +99,8 @@ Postgres stays the source of truth and the FAISS index is a copy of it in memory
 The 3 remaining handbook chunks are rows of table-of-contents dots and an opening-hours table, which contain nothing a student would ask about.
 
 **The document inspector** exists to catch problems like this. For every document it shows the pipeline results, each chunk's exact token count against the model's limit, the measured overlap, every embedding as a heat strip, and how similar consecutive chunks are. It can re-process a document with the current settings from its stored text.
+
+**Follow-ups are rewritten before they're searched, because on their own they find the wrong passages.** In a conversation about cars on campus, the follow-up "And what about freshmen?" searched as written returns course-level and attendance passages (top score 0.52). Rewritten as "What are the rules for having a car on campus as a freshman?", it returns the driving and parking regulations (top score 0.65).
 
 ## Run it locally
 
@@ -130,7 +142,7 @@ Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. `
 | Method | Endpoint | What it does |
 |---|---|---|
 | `GET` | `/api/health` | Health of the API and the ML service |
-| `POST` | `/api/ask` | Find the closest passages and write an answer that cites them (JSON: `query`, optional `k`) |
+| `POST` | `/api/ask` | Find the closest passages and write an answer that cites them (JSON: `query`, optional `k`, optional `history`: earlier `{ question, answer }` turns, oldest first) |
 | `POST` | `/api/search` | Find the closest passages only, and report how the text was processed |
 | `POST` | `/api/upload` | Upload a PDF or text file (form field `file`): extract, chunk, embed, store |
 | `GET` | `/api/documents` | List documents with their chunk counts |
