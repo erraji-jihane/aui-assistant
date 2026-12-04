@@ -57,6 +57,18 @@ function answerText(answer: Answer) {
   return answer.parts.map((part) => part.text).join("");
 }
 
+// Turns saved before the HNSW index have no `compared`: they compared with every passage
+function meaningStep(p: SearchResponse["processing"]): PipelineStep {
+  const step = { icon: <Binary size={18} />, title: "Meaning search" };
+  if (p.compared === undefined) {
+    return { ...step, result: `${p.indexed} compared`, text: `Its ${p.dims}-number vector against every passage's vector` };
+  }
+  if (p.parts > 1) {
+    return { ...step, result: `${p.compared.toLocaleString()} compared`, text: `${p.parts} vectors, each walking the HNSW graph of ${p.indexed} passages` };
+  }
+  return { ...step, result: `${p.compared} of ${p.indexed}`, text: `Passages compared on the way through the HNSW graph` };
+}
+
 const COMBINED_TEXT = {
   hybrid: "Passages both searches chose come first, then the best of each",
   meaning: "Ranked by meaning only",
@@ -80,12 +92,7 @@ function processingSteps(data: SearchResponse): PipelineStep[] {
       result: p.chunked ? `${p.parts} parts` : "Not needed",
       text: p.chunked ? "Too long for the model, so it was split" : "It fits, so it stays in one piece",
     },
-    {
-      icon: <Binary size={18} />,
-      title: "Meaning search",
-      result: `${p.indexed} compared`,
-      text: `${p.chunked ? "Each part's" : "Its"} ${p.dims}-number vector against every passage's vector`,
-    },
+    meaningStep(p),
     {
       icon: <TextSearch size={18} />,
       title: "Keyword search",

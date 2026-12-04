@@ -92,6 +92,8 @@ export type SearchResponse = {
     dims: number;
     embedding: number[];
     indexed: number;
+    // Passages the meaning search compared the text with (summed over its parts). HNSW skips most of them
+    compared: number;
     // The words the keyword search looked for (lowercased, without stopwords), and how many passages contain one
     keywordTerms: string[];
     keywordMatches: number;

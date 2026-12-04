@@ -34,11 +34,15 @@ export async function countTokens(texts: string[]): Promise<{ counts: number[]; 
 
 export type SearchHit = { chunk_id: string; score: number };
 
-// Finds the k closest chunks for each vector. Returns one ranked list per vector
-export async function searchVectors(
-  vectors: number[][],
-  k: number
-): Promise<{ results: SearchHit[][]; indexed: number }> {
+export type VectorSearch = {
+  results: SearchHit[][]; // one ranked list per vector
+  compared: number[]; // how many chunks each search compared, out of `indexed`
+  method: "hnsw" | "exact";
+  indexed: number;
+};
+
+// Finds the k closest chunks for each vector by walking the ML service's HNSW graph
+export async function searchVectors(vectors: number[][], k: number): Promise<VectorSearch> {
   const res = await fetch(`${ML_URL}/search`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -49,7 +53,7 @@ export async function searchVectors(
     throw new Error(`ML service /search failed with status ${res.status}`);
   }
 
-  return (await res.json()) as { results: SearchHit[][]; indexed: number };
+  return (await res.json()) as VectorSearch;
 }
 
 export type KeywordSearch = { terms: string[]; matched: number; results: SearchHit[]; indexed: number };

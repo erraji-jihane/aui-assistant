@@ -16,7 +16,7 @@ const CANDIDATES = 50;
 // Reciprocal Rank Fusion's usual constant
 const RRF_K = 60;
 
-// By meaning: embed the text and find the chunks whose vectors are closest
+// By meaning: embed the text and find the chunks whose vectors are closest, with the HNSW index
 async function searchByMeaning(query: string) {
   // A question is embedded whole. Only text past the model's limit is chunked, because the
   // model would silently ignore the rest of it
@@ -26,7 +26,7 @@ async function searchByMeaning(query: string) {
   const parts = chunked ? chunkText(query) : [query];
 
   const vectors = await embedTexts(parts);
-  const { results, indexed } = await searchVectors(vectors, CANDIDATES);
+  const { results, indexed, compared } = await searchVectors(vectors, CANDIDATES);
 
   // A chunk can match several parts: keep its best score
   const bestScores = new Map<string, number>();
@@ -38,7 +38,9 @@ async function searchByMeaning(query: string) {
     .slice(0, CANDIDATES)
     .map(([id]) => id);
 
-  return { tokens, maxTokens, chunked, parts: parts.length, vectors, indexed, ranking };
+  // Chunks compared, summed over the parts. HNSW compares fewer than `indexed` per part
+  const totalCompared = compared.reduce((sum, count) => sum + count, 0);
+  return { tokens, maxTokens, chunked, parts: parts.length, vectors, indexed, compared: totalCompared, ranking };
 }
 
 // Reciprocal Rank Fusion: each search nominates its top k, each nomination is worth 1 / (RRF_K + rank),
@@ -101,6 +103,7 @@ export async function searchPassages(query: string, k: number, mode: SearchMode 
       dims: meaning.vectors[0].length,
       embedding: meaning.vectors[0],
       indexed: meaning.indexed,
+      compared: meaning.compared,
       keywordTerms: keywords.terms,
       keywordMatches: keywords.matched,
       tookMs: Date.now() - startedAt,

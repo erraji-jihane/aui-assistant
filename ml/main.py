@@ -21,7 +21,7 @@ index = SearchIndex()
 async def lifespan(_app: FastAPI):
     # Embedding still works without the database, so a failure here doesn't stop the service
     try:
-        logger.info("Search index loaded with %d chunks", index.rebuild())
+        logger.info("Search index loaded with %d chunks. HNSW: %s", index.rebuild(), index.stats)
     except Exception:
         logger.exception("Search index not loaded: /search answers 503 until /reindex succeeds")
     yield
@@ -41,6 +41,10 @@ class EmbedResponse(BaseModel):
 class SearchRequest(BaseModel):
     vectors: list[list[float]] = Field(min_length=1)
     k: int = Field(default=5, ge=1, le=50)
+    # HNSW's beam width: higher misses fewer true neighbors but compares more chunks. Default 50
+    ef_search: int | None = Field(default=None, ge=1, le=1000)
+    # Compare with every chunk instead of walking the HNSW graph: the exact answer, to check HNSW against
+    exact: bool = False
 
 
 class SearchHit(BaseModel):
@@ -50,6 +54,8 @@ class SearchHit(BaseModel):
 
 class SearchResponse(BaseModel):
     results: list[list[SearchHit]]  # one ranked list per input vector
+    compared: list[int]  # how many chunks each search compared the vector with, out of `indexed`
+    method: str  # "hnsw" or "exact"
     indexed: int
 
 
@@ -67,6 +73,7 @@ class KeywordSearchResponse(BaseModel):
 
 class ReindexResponse(BaseModel):
     indexed: int
+    hnsw: dict  # how the graph came out: nodes per layer, links per node, build time
 
 
 @app.get("/health")
@@ -97,7 +104,13 @@ def search(request: SearchRequest):
         raise HTTPException(status_code=503, detail="Search index is not loaded")
     if any(len(vector) != EMBEDDING_DIMS for vector in request.vectors):
         raise HTTPException(status_code=422, detail=f"Vectors must have {EMBEDDING_DIMS} numbers")
-    return {"results": index.search(request.vectors, request.k), "indexed": index.size}
+    results, compared = index.search(request.vectors, request.k, request.ef_search, request.exact)
+    return {
+        "results": results,
+        "compared": compared,
+        "method": "exact" if request.exact else "hnsw",
+        "indexed": index.size,
+    }
 
 
 @app.post("/keyword-search", response_model=KeywordSearchResponse)
@@ -109,4 +122,4 @@ def keyword_search(request: KeywordSearchRequest):
 
 @app.post("/reindex", response_model=ReindexResponse)
 def reindex():
-    return {"indexed": index.rebuild()}
+    return {"indexed": index.rebuild(), "hnsw": index.stats}

@@ -20,13 +20,13 @@ Personal project in active development, started October 2026.
 | M1 | Ingestion: upload → extract text → chunk → embed → store | Done |
 | | Document inspector (chunk, token and embedding diagnostics) | Done |
 | M2 | Retrieval with FAISS + student chat UI | Done (hybrid search, answers cite their sources, follow-up questions work) |
-| M3 | HNSW from scratch replaces FAISS | Planned |
+| M3 | HNSW from scratch replaces FAISS | Done (validated against exact search) |
 | M4 | Evaluation view (recall@k, MRR) | Planned |
 | M5 | HNSW vs FAISS benchmark | Planned |
 | M6 | Configuration study with Benjamini–Hochberg correction | Planned |
 | M7 | Public deployment | To do (database ready) |
 
-**Not built yet:** HNSW, evaluation and deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. Retrieval quality has only been spot-checked on 19 hand-labelled questions (see the engineering notes).
+**Not built yet:** the evaluation view, the HNSW vs FAISS benchmark, and deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. Retrieval quality has only been spot-checked on 19 hand-labelled questions (see the engineering notes).
 
 **Deployment plan (to do):**
 - [x] PostgreSQL on Neon, migrations applied
@@ -49,13 +49,13 @@ Personal project in active development, started October 2026.
  ML service (Python, FastAPI, sentence-transformers)
     /embed            text → 384-dim normalized vectors (all-MiniLM-L6-v2)
     /tokenize         exact token counts from the model's own tokenizer
-    /search           k closest chunks for a vector (FAISS, exact search, in memory)
-    /keyword-search   k best chunks for the words of a text (BM25, written from scratch, in memory)
-    /reindex          rebuilds both indexes from Postgres after chunks change
+    /search           k closest chunks for a vector (HNSW, written from scratch; exact FAISS search on request)
+    /keyword-search   k best chunks for the words of a text (BM25, written from scratch)
+    /reindex          rebuilds the indexes (in memory) from Postgres after chunks change
 ```
 
 - **API server** (`api/`): handles uploads, PDF text extraction, chunking, and all database access through Prisma. It calls the ML service over HTTP.
-- **ML service** (`ml/`): a Python service, because the embedding model, FAISS and the HNSW index all live in the Python ecosystem. It loads the model once at startup, embeds a whole document's chunks in one batched request, and keeps both search indexes in memory, built from Postgres.
+- **ML service** (`ml/`): a Python service, because the embedding model, FAISS and the HNSW index all live in the Python ecosystem. It loads the model once at startup, embeds a whole document's chunks in one batched request, and keeps its search indexes in memory, built from Postgres.
 - **Web** (`web/`): an Ask page (a conversation with cited answers), a knowledge-base page (upload, list, delete), and an inspector that shows how each document was processed.
 
 ### Ingestion pipeline
@@ -74,7 +74,7 @@ Two searches run side by side, because each one finds what the other misses. Sea
 1. **Count tokens:** the text is measured with the model's own tokenizer.
 2. **Chunk only if needed:** a question fits the model, so it's embedded whole. Text past the 256-token limit is split with the same chunker as documents, because the model would otherwise ignore everything after the limit.
 3. **Embed:** the same model as ingestion, because vectors from different models can't be compared.
-4. **Search by meaning:** FAISS compares each vector with every stored passage (exact search). When a long text was split, a passage keeps its best score across the parts.
+4. **Search by meaning:** the HNSW index walks a graph of the passages toward the ones closest to the vector, comparing it with only part of them (about 285 of 352 today; the share shrinks as documents are added). When a long text was split, a passage keeps its best score across the parts.
 5. **Search by keywords** (at the same time): the text is split into lowercase words without stopwords ("What is FYE 1101?" → `fye`, `1101`), and BM25 scores each passage by how many of those words it contains, how rare they are across passages, and how long the passage is.
 6. **Combine:** each search nominates its top k passages, and Reciprocal Rank Fusion merges them by rank, not score, because the two scores aren't on the same scale. Passages both searches chose come first, then the best of each.
 7. **Look up:** Express finds the winning chunk IDs in Postgres and adds the text and the document name.
@@ -91,7 +91,7 @@ The Ask page is a conversation. The browser keeps it (in the tab's session stora
 
 Only the last 6 turns are sent. Long pasted text isn't rewritten, and if the rewrite fails the question is searched as written.
 
-Postgres stays the source of truth and the two search indexes are a copy of it in memory, so every upload, re-process and delete triggers a rebuild.
+Postgres stays the source of truth and the search indexes are a copy of it in memory, so every upload, re-process and delete triggers a rebuild.
 
 ## Engineering notes
 
@@ -118,6 +118,19 @@ Two of those 3 chunks were the phone directory, where dot leaders between each o
 
 Merging deep lists let passages that both searches ranked around 30th outrank a passage one search ranked first, which is exactly the course-code or phone-number match hybrid search is for. Merging only each search's top k fixed that without losing any meaning question. The phone directory is where keywords help most: a passage listing 20 offices and their extensions gets one vector for all of them, so a question about one office matches a dedicated section better, while BM25 matches the office's exact name. (Measured after collapsing dot leaders; before it, hybrid got 17 of 19.) The set is small and written by hand, so these numbers are a sanity check. M4 will measure retrieval properly.
 
+**HNSW was validated against exact search before it replaced FAISS.** The index follows the original paper (Malkov & Yashunin), with NumPy only for the dot products: M = 16 links per node (32 on layer 0), efConstruction = 200. On the handbook it builds 3 layers of 352, 25 and 5 passages, in under a second in a standalone run and about 3.5 s inside the ML service at startup. Unit tests check it against brute force on random data: identical results when efSearch covers every node, recall@10 ≥ 0.95, a correct top-1 on 95%+ of queries, and a graph where every node can be reached. On 30 real questions against FAISS's exact search:
+
+| efSearch | recall@5 | top-1 correct | Passages compared (of 352) | HNSW time | Exact (FAISS) time |
+|---|---|---|---|---|---|
+| 5 | 0.980 | 100% | 111 | 0.3 ms | 0.07 ms |
+| 20 | 1.000 | 100% | 203 | 0.6 ms | 0.02 ms |
+| **50** (default) | **1.000** | **100%** | **285** | **1.0 ms** | **0.02 ms** |
+| 100 | 1.000 | 100% | 332 | 1.0 ms | 0.02 ms |
+
+Times vary from run to run (2 to 3 times slower inside the busy ML service); the comparison counts don't.
+
+Two findings. First, at 352 passages HNSW compares most of them and is slower than FAISS's brute force, which is optimized C++ against plain Python. HNSW's cost grows roughly with the logarithm of the collection size and brute force grows linearly, so the gap reverses on large collections; the M5 benchmark will measure where. Second, the standard neighbor heuristic cut nodes off the graph when vectors were identical (44 of 260 unreachable in a test), which is what uploading the same PDF twice would do. Keeping the closest skipped candidates as links (the paper's *keepPrunedConnections*) keeps every node reachable, at the cost of 20 to 35% more comparisons.
+
 **Follow-ups are rewritten before they're searched, because on their own they find the wrong passages.** In a conversation about cars on campus, the follow-up "And what about freshmen?" searched as written returns course-level and attendance passages (top score 0.52). Rewritten as "What are the rules for having a car on campus as a freshman?", it returns the driving and parking regulations (top score 0.65).
 
 ## Run it locally
@@ -143,6 +156,7 @@ source .venv/Scripts/activate   # Windows (Git Bash); on macOS/Linux: source .ve
 pip install -r requirements.txt
 cp .env.example .env            # then set DATABASE_URL, the same database as the API
 uvicorn main:app --reload --port 8000
+python -m unittest discover -s tests   # optional: HNSW checked against brute-force search (~20 s)
 ```
 
 **3. Web app** (port 5173)
@@ -169,7 +183,7 @@ Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. `
 | `POST` | `/api/documents/:id/reprocess` | Re-chunk and re-embed a document from its stored text |
 | `DELETE` | `/api/documents/:id` | Delete a document and, by cascade, its chunks |
 
-ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }`, `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, and `POST /reindex` rebuilds both indexes. Interactive docs are at http://localhost:8000/docs.
+ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, and `POST /reindex` rebuilds the indexes. Interactive docs are at http://localhost:8000/docs.
 
 ## Project structure
 
@@ -182,4 +196,4 @@ docs/   Product requirements (PRD.md)
 
 ## Tech stack
 
-TypeScript, React 19, Vite, Tailwind CSS · Node.js, Express 5, Prisma 6, multer, pdf-parse · PostgreSQL · Python, FastAPI, sentence-transformers (all-MiniLM-L6-v2), FAISS, BM25 (written from scratch) · Claude API (Haiku 5.5, Citations). Coming in M3: an HNSW index written from scratch.
+TypeScript, React 19, Vite, Tailwind CSS · Node.js, Express 5, Prisma 6, multer, pdf-parse · PostgreSQL · Python, FastAPI, sentence-transformers (all-MiniLM-L6-v2), HNSW and BM25 (both written from scratch), FAISS (exact search, the reference) · Claude API (Haiku 5.5, Citations).
