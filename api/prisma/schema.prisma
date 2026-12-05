@@ -34,3 +34,19 @@ model Chunk {
 
   @@index([documentId])
 }
+
+// A student's verdict on one answer. No account or personal data: only what was asked and what was shown
+model Feedback {
+  id          String   @id @default(cuid())
+  question    String   // as the student wrote it
+  searchQuery String   // what was searched: a follow-up is rewritten to stand on its own
+  helpful     Boolean
+  comment     String?  // "What were you looking for?", optional
+  answer      String?  // the written answer, or null when there was none
+  // The passages shown, in order, as { documentId, filename, chunkIndex, pageStart, pageEnd }. A copy,
+  // not chunk ids: re-processing a document replaces its chunks
+  sources     Json
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+}
