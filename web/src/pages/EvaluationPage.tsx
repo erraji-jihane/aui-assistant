@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, AlertTriangle, Check, ChevronDown, Loader2, Play, X } from "lucide-react";
 import {
   API_URL,
   type EvaluationQuestion,
+  type EvaluationRun,
   type EvaluationResult,
   type EvaluationSummary,
   type SearchMode,
   type TestSetInfo,
 } from "../lib/api";
 import StatTile from "../components/StatTile";
+import RunHistory from "../components/RunHistory";
 
 const MODES: { mode: SearchMode; label: string; note: string }[] = [
   { mode: "hybrid", label: "Hybrid", note: "What the Ask page uses" },
@@ -326,6 +328,23 @@ function EvaluationPage() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [error, setError] = useState("");
+  const [runs, setRuns] = useState<EvaluationRun[]>([]);
+
+  // The selected test set's past runs. State is only set once the response arrives
+  const loadRuns = useCallback(
+    () =>
+      setId
+        ? fetch(`${API_URL}/api/evaluation/runs?testSet=${encodeURIComponent(setId)}`)
+            .then((res) => (res.ok ? res.json() : Promise.reject()))
+            .then(setRuns)
+            .catch(() => setRuns([]))
+        : Promise.resolve(),
+    [setId]
+  );
+
+  useEffect(() => {
+    loadRuns();
+  }, [loadRuns]);
 
   useEffect(() => {
     fetch(`${API_URL}/api/evaluation/test-sets`)
@@ -355,6 +374,7 @@ function EvaluationPage() {
         return;
       }
       setResult(data);
+      loadRuns();
     } catch {
       setError("Failed to reach API");
     } finally {
@@ -442,6 +462,8 @@ function EvaluationPage() {
             : "Each question goes through hybrid search, meaning only and keywords only, and is checked against the passages that answer it."}
         </section>
       )}
+
+      <RunHistory runs={runs} latestId={result?.runId ?? null} />
     </div>
   );
 }
