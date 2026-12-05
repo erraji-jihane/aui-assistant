@@ -17,25 +17,71 @@ export function cleanText(text: string) {
   return text.replace(DOT_LEADER, ":");
 }
 
-export function chunkText(text: string): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  const chunks: string[] = [];
-  const step = CHUNK_SIZE - CHUNK_OVERLAP;
+const splitWords = (text: string) => text.split(/\s+/).filter(Boolean);
 
-  for (let i = 0; i < words.length; i += step) {
-    chunks.push(words.slice(i, i + CHUNK_SIZE).join(" "));
-    if (i + CHUNK_SIZE >= words.length) break;
+// The words [start, end) of each chunk: CHUNK_SIZE words, each chunk repeating the last
+// CHUNK_OVERLAP words of the one before
+function chunkRanges(wordCount: number): [number, number][] {
+  const ranges: [number, number][] = [];
+  const step = CHUNK_SIZE - CHUNK_OVERLAP;
+  for (let i = 0; i < wordCount; i += step) {
+    ranges.push([i, Math.min(i + CHUNK_SIZE, wordCount)]);
+    if (i + CHUNK_SIZE >= wordCount) break;
   }
+  return ranges;
+}
+
+export function chunkText(text: string): string[] {
+  const words = splitWords(text);
+  const chunks = chunkRanges(words.length).map(([start, end]) => words.slice(start, end).join(" "));
   return chunks.length > 0 ? chunks : [""];
+}
+
+// The line pdf-parse writes at the end of every page of a PDF
+export const PAGE_END_LINE = /-- \d+ of \d+ --/;
+
+// pdf-parse ends every page with a line like "-- 22 of 126 --". Returns the page each word is on (null
+// for the words of those lines themselves), or null for text without them, such as a .txt upload
+export function pageOfEachWord(words: string[]): (number | null)[] | null {
+  const isNumber = (word: string | undefined) => word !== undefined && /^\d+$/.test(word);
+  const pages: (number | null)[] = [];
+  let page = 1;
+  let found = false;
+  for (let i = 0; i < words.length; i++) {
+    if (words[i] === "--" && isNumber(words[i + 1]) && words[i + 2] === "of" && isNumber(words[i + 3]) && words[i + 4] === "--") {
+      pages.push(null, null, null, null, null);
+      page = Number(words[i + 1]) + 1;
+      found = true;
+      i += 4;
+    } else {
+      pages.push(page);
+    }
+  }
+  return found ? pages : null;
+}
+
+// The same chunks as chunkText, with the first and last page each one covers (null without pages)
+export function chunkWithPages(text: string) {
+  const words = splitWords(text);
+  const pages = pageOfEachWord(words);
+  const chunks = chunkRanges(words.length).map(([start, end]) => {
+    const covered = pages ? pages.slice(start, end).filter((p): p is number => p !== null) : [];
+    return {
+      content: words.slice(start, end).join(" "),
+      pageStart: covered.length > 0 ? covered[0] : null,
+      pageEnd: covered.length > 0 ? covered[covered.length - 1] : null,
+    };
+  });
+  return chunks.length > 0 ? chunks : [{ content: "", pageStart: null, pageEnd: null }];
 }
 
 // Clean, chunk and embed outside any transaction: the embedding call is slow. The stored document
 // text stays as extracted; only the chunks are cleaned, so re-processing applies the current rules
 async function buildChunks(text: string) {
-  const chunks = chunkText(cleanText(text));
-  const embeddings = await embedTexts(chunks);
-  return chunks.map((content, index) => ({
-    content,
+  const chunks = chunkWithPages(cleanText(text));
+  const embeddings = await embedTexts(chunks.map((chunk) => chunk.content));
+  return chunks.map((chunk, index) => ({
+    ...chunk,
     chunkIndex: index,
     embedding: embeddings[index],
   }));
