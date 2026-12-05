@@ -41,7 +41,7 @@ Personal project in active development, started October 2026.
         │  HTTP / JSON
         ▼
  API server (Node.js, Express, Prisma)  ──────►  PostgreSQL
-        │  HTTP / JSON                           documents, chunks, embeddings
+        │  HTTP / JSON                           documents, chunks, embeddings, feedback
         ├──────────────────────────────────────►  Claude API (Haiku 5.5)
         │                                          rewrites follow-ups for search,
         │                                          writes the answer from the passages
@@ -57,14 +57,14 @@ Personal project in active development, started October 2026.
 
 - **API server** (`api/`): handles uploads, PDF text extraction, chunking, and all database access through Prisma. It calls the ML service over HTTP.
 - **ML service** (`ml/`): a Python service, because the embedding model, FAISS and the HNSW index all live in the Python ecosystem. It loads the model once at startup, embeds a whole document's chunks in one batched request, and keeps its search indexes in memory, built from Postgres.
-- **Web** (`web/`): an Ask page (a conversation with cited answers), a knowledge-base page (upload, list, delete), and an inspector that shows how each document was processed.
+- **Web** (`web/`): an Ask page (a conversation with cited answers, PDF page numbers on every source, and a thumbs up or down on each turn), a knowledge-base page (upload, list, delete), an inspector that shows how each document was processed, and an evaluation page.
 
 ### Ingestion pipeline
 
 1. **Upload:** a PDF or text file (up to 20 MB) is received in memory with multer.
 2. **Extract:** the text is pulled out of the PDF. Scanned PDFs are rejected because they contain no text.
 3. **Clean:** dot leaders ("Switchboard.......... 9") become a colon ("Switchboard: 9"), because the model counts every dot as a token. The stored text stays as extracted, so re-processing always applies the current rules.
-4. **Chunk:** the text is split into 120-word passages, each repeating the last 20 words of the previous one, so no sentence is lost at a boundary.
+4. **Chunk:** the text is split into 120-word passages, each repeating the last 20 words of the previous one, so no sentence is lost at a boundary. Each passage of a PDF records the pages it covers, read from the "-- 22 of 126 --" line the PDF parser writes at the end of every page, so a source can say "p. 22".
 5. **Embed:** all passages go to the ML service in one request and come back as 384-number vectors, normalized so cosine similarity is a dot product.
 6. **Store:** the document and its passages are written in a single Postgres transaction, after the slow embedding call has finished.
 
@@ -78,7 +78,7 @@ Two searches run on every question, because each one finds what the other misses
 4. **Search by meaning:** the HNSW index walks a graph of the passages toward the ones closest to the vector, comparing it with only part of them (about 285 of 352 today; the share shrinks as documents are added). When a long text was split, a passage keeps its best score across the parts.
 5. **Search by keywords:** the text is split into lowercase words without stopwords ("What is FYE 1101?" → `fye`, `1101`), and BM25 scores each passage by how many of those words it contains, how rare they are across passages, and how long the passage is.
 6. **Combine:** each search nominates its top k passages, and Reciprocal Rank Fusion merges them by rank, not score, because the two scores aren't on the same scale. Passages both searches chose come first, then the best of each.
-7. **Look up:** Express finds the winning chunk IDs in Postgres and adds the text and the document name. The similarity score shown with each passage comes from the ML service, which holds every vector in memory, so the stored embeddings aren't read.
+7. **Look up:** Express finds the winning chunk IDs in Postgres and adds the text, the document name and the pages. The similarity score shown with each passage comes from the ML service, which holds every vector in memory, so the stored embeddings aren't read.
 8. **Answer:** the passages and the question go to Claude. Each passage is sent as its own document with the Citations feature on, so the response quotes the exact text it used and points back to that passage.
 
 If the answer can't be written (no API key, or the API is unreachable), the page still shows the passages.
@@ -91,6 +91,10 @@ The Ask page is a conversation. The browser keeps it (in the tab's session stora
 2. **Answer with context:** the earlier turns go to Claude as plain messages, and only the latest question carries the passages as cited documents, so each citation still points to a passage on the page.
 
 Only the last 6 turns are sent. Long pasted text isn't rewritten, and if the rewrite fails the question is searched as written.
+
+### Feedback
+
+Each turn asks "Did this help?". A thumbs-down also asks what the student was looking for (optional), because those questions show what the documents or the search are missing. The API stores the question, what was searched, the answer, and a copy of the sources shown (document, passage number, pages), not chunk IDs, because re-processing a document replaces its chunks. It stores no account or personal data, and the comment box asks students to leave personal details out. A student can change their vote afterwards. `GET /api/feedback?helpful=false` lists the unhelpful answers with their comments.
 
 Postgres stays the source of truth and the search indexes are a copy of it in memory, so every upload, re-process and delete triggers a rebuild.
 
@@ -212,6 +216,9 @@ Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. W
 | `DELETE` | `/api/documents/:id` | Delete a document and, by cascade, its chunks |
 | `GET` | `/api/evaluation/test-sets` | List the test sets in `eval/` |
 | `POST` | `/api/evaluation/run` | Run a test set through every search mode and score it: recall@k and MRR for each question and overall (JSON: `testSet`, the file name without `.json`, optional `k`, default 5) |
+| `POST` | `/api/feedback` | Save a verdict on one turn (JSON: `question`, `searchQuery`, `helpful`, `answer` or null, `sources`: `{ documentId, filename, chunkIndex, pageStart, pageEnd }`, optional `comment`). Returns its `id` |
+| `PATCH` | `/api/feedback/:id` | Change the vote (`helpful`) or add a `comment` |
+| `GET` | `/api/feedback` | The latest 200 verdicts, newest first, with counts (optional `?helpful=false` for the unhelpful ones only) |
 
 ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, `POST /query` takes `{ "text": "...", "k": 5 }` (optional `parts` to embed instead of the whole text, and `ef_search`) and returns the token count, embeddings, both searches' results and each found passage's similarity, and `POST /reindex` rebuilds the indexes. Interactive docs are at http://localhost:8000/docs.
 
