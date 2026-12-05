@@ -4,9 +4,10 @@ import DocumentsPage from "./pages/DocumentsPage";
 import InspectorPage from "./pages/InspectorPage";
 import AskPage from "./pages/AskPage";
 import EvaluationPage from "./pages/EvaluationPage";
+import FeedbackPage from "./pages/FeedbackPage";
 
-// Tiny hash router: "#/ask" opens search, "#/evaluation" the evaluation, "#/inspect/<id>" the Inspector,
-// anything else the Documents view
+// Tiny hash router: "#/ask" opens search, "#/evaluation" the evaluation, "#/feedback" students' feedback,
+// "#/inspect/<id>" the Inspector, anything else the Documents view
 function useHash() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -22,6 +23,7 @@ function App() {
   const inspectId = hash.startsWith("#/inspect/") ? hash.slice("#/inspect/".length) : null;
   const asking = hash === "#/ask";
   const evaluating = hash === "#/evaluation";
+  const reviewing = hash === "#/feedback";
 
   const navLink = (href: string, label: string, active: boolean) => (
     <a
@@ -45,8 +47,9 @@ function App() {
           </a>
           <nav className="ml-auto flex items-center gap-1">
             {navLink("#/ask", "Ask", asking)}
-            {navLink("#/", "Knowledge base", !asking && !evaluating)}
+            {navLink("#/", "Knowledge base", !asking && !evaluating && !reviewing)}
             {navLink("#/evaluation", "Evaluation", evaluating)}
+            {navLink("#/feedback", "Feedback", reviewing)}
           </nav>
         </div>
       </header>
@@ -58,6 +61,8 @@ function App() {
           <AskPage />
         ) : evaluating ? (
           <EvaluationPage />
+        ) : reviewing ? (
+          <FeedbackPage />
         ) : (
           <DocumentsPage />
         )}
