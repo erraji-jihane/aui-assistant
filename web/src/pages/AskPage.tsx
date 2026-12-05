@@ -3,16 +3,22 @@ import { flushSync } from "react-dom";
 import {
   AlertCircle,
   ArrowRight,
+  BedDouble,
   Binary,
+  BookOpen,
+  Car,
   ChevronDown,
   CornerDownRight,
   Hash,
   Loader2,
   Merge,
   MessageSquarePlus,
+  Phone,
   Scissors,
   Search,
+  ShieldCheck,
   TextSearch,
+  Wallet,
 } from "lucide-react";
 import {
   API_URL,
@@ -25,7 +31,16 @@ import {
 import { VectorStrip } from "../components/charts";
 import { Pipeline, type PipelineStep } from "../components/Pipeline";
 
-const EXAMPLES = ["How do I pay my tuition fees?", "Can I have a car on campus?", "What happens if I cheat on an exam?"];
+// Starter questions by topic, for a first-time visitor. All of them are in the test set, and search ranks
+// a passage that answers them first or second
+const TOPICS = [
+  { icon: <Phone size={16} />, title: "Contacts", questions: ["What is the library's phone number?", "How do I call ITS?"] },
+  { icon: <Wallet size={16} />, title: "Fees", questions: ["How do I pay my tuition fees?", "How much is the damage deposit?"] },
+  { icon: <BedDouble size={16} />, title: "Housing", questions: ["Can I keep a cat in my dorm room?", "Where can I wash my clothes?"] },
+  { icon: <Car size={16} />, title: "Getting around", questions: ["Can I have a car on campus?", "Is there a bus to get to and from campus?"] },
+  { icon: <ShieldCheck size={16} />, title: "Rules and safety", questions: ["What time do I have to be back on campus at night?", "What should I do if I think someone is following me?"] },
+  { icon: <BookOpen size={16} />, title: "Academics", questions: ["What happens if I cheat on an exam?", "What is FYE 1101?"] },
+];
 
 // Earlier turns sent with a follow-up. The API keeps at most this many too
 const HISTORY_TURNS = 6;
@@ -433,18 +448,29 @@ function AskPage() {
       </form>
 
       {!started && !error && (
-        <div className="flex flex-wrap gap-2">
-          {EXAMPLES.map((example) => (
-            <button
-              key={example}
-              type="button"
-              onClick={() => ask(example)}
-              className="rounded-lg bg-white px-3 py-1.5 text-sm text-muted hover:bg-forest-light hover:text-forest"
-            >
-              {example}
-            </button>
+        <section aria-label="Example questions" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {TOPICS.map((topic) => (
+            <div key={topic.title} className="rounded-xl bg-white p-4">
+              <div className="mb-2 flex items-center gap-2 text-sm font-medium text-forest">
+                {topic.icon}
+                {topic.title}
+              </div>
+              <ul className="space-y-1">
+                {topic.questions.map((question) => (
+                  <li key={question}>
+                    <button
+                      type="button"
+                      onClick={() => ask(question)}
+                      className="w-full rounded-md px-2 py-1 text-left text-sm text-muted hover:bg-forest-light hover:text-forest"
+                    >
+                      {question}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
-        </div>
+        </section>
       )}
     </div>
   );
