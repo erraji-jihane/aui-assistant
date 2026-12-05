@@ -167,7 +167,72 @@ export type EvaluationResult = {
   questions: EvaluationQuestion[];
   ranAt: string;
   tookMs: number;
+  runId: string | null; // null when the run couldn't be saved to the history
 };
+
+// GET /api/evaluation/runs: a past run, without its per-question details except the ranks
+export type EvaluationRun = {
+  id: string;
+  testSet: string;
+  k: number;
+  scored: number;
+  skipped: number;
+  passages: number;
+  summary: EvaluationResult["summary"];
+  // Where each search ranked each question's first answering passage, null when outside the top k
+  ranks: Record<string, Record<SearchMode, number | null>>;
+  config: {
+    chunkSize: number;
+    chunkOverlap: number;
+    candidates: number;
+    rrfK: number;
+    commit: string | null;
+    uncommitted: boolean | null; // the code had changes not yet committed
+  };
+  tookMs: number;
+  createdAt: string;
+};
+
+// GET /api/feedback
+export type FeedbackStatus = "OPEN" | "ADDED" | "MISSING" | "DISMISSED";
+
+export type FeedbackSource = { documentId: string; filename: string; chunkIndex: number; pageStart: number | null; pageEnd: number | null };
+
+export type FeedbackItem = {
+  id: string;
+  question: string;
+  searchQuery: string; // what was searched: a follow-up is rewritten to stand on its own
+  helpful: boolean;
+  comment: string | null;
+  answer: string | null;
+  sources: FeedbackSource[];
+  createdAt: string;
+  status: FeedbackStatus;
+  testSet: string | null; // when ADDED
+  questionId: string | null;
+  reviewedAt: string | null;
+};
+
+export type FeedbackList = {
+  summary: {
+    total: number;
+    helpful: number;
+    notHelpful: number;
+    withComment: number;
+    toReview: number; // unhelpful and not reviewed yet
+    added: number;
+    missing: number;
+    dismissed: number;
+  };
+  items: FeedbackItem[];
+};
+
+// "p. 22" or "pp. 22–23", or null without pages (a text file, or a passage chunked before pages existed)
+export function pageLabel(passage: { pageStart?: number | null; pageEnd?: number | null }) {
+  const { pageStart, pageEnd } = passage;
+  if (pageStart == null || pageEnd == null) return null;
+  return pageStart === pageEnd ? `p. ${pageStart}` : `pp. ${pageStart}–${pageEnd}`;
+}
 
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;

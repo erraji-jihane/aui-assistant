@@ -27,6 +27,7 @@ import {
   type Answer,
   type AskResponse,
   type HistoryTurn,
+  pageLabel,
   type SearchResponse,
   type SearchResult,
 } from "../lib/api";
@@ -183,13 +184,6 @@ function FoundBy(props: { ranks?: SearchResult["ranks"] }) {
       ))}
     </span>
   );
-}
-
-// "p. 22" or "pp. 22–23", so a student can find the passage in the PDF itself
-function pageLabel(result: SearchResult) {
-  const { pageStart, pageEnd } = result;
-  if (pageStart == null || pageEnd == null) return null;
-  return pageStart === pageEnd ? `p. ${pageStart}` : `pp. ${pageStart}–${pageEnd}`;
 }
 
 function ResultCard(props: { result: SearchResult; rank: number; anchor: string }) {

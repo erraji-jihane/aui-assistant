@@ -8,6 +8,7 @@ import {
   type SearchMode,
   type TestSetInfo,
 } from "../lib/api";
+import StatTile from "../components/StatTile";
 
 const MODES: { mode: SearchMode; label: string; note: string }[] = [
   { mode: "hybrid", label: "Hybrid", note: "What the Ask page uses" },
@@ -30,16 +31,6 @@ function rankCell(rank: number | null) {
 
 function rankTitle(label: string, rank: number | null, k: number) {
   return rank === null ? `${label}: no passage that answers is in the top ${k}` : `${label}: the first passage that answers is #${rank}`;
-}
-
-function StatTile(props: { label: string; value: string; detail: string }) {
-  return (
-    <div className="rounded-xl bg-white px-4 py-4 sm:px-5">
-      <div className="text-2xl font-semibold tracking-tight">{props.value}</div>
-      <div className="mt-0.5 text-xs text-muted sm:text-sm">{props.label}</div>
-      <div className="mt-1 text-xs text-muted">{props.detail}</div>
-    </div>
-  );
 }
 
 // A thin bar and the figure beside it. Hybrid in the accent, the other searches in gray
