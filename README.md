@@ -26,7 +26,7 @@ Personal project in active development, started October 2026.
 | M6 | Configuration study with Benjamini–Hochberg correction | Planned |
 | M7 | Public deployment | To do (database ready) |
 
-**Not built yet:** the HNSW vs FAISS benchmark, the configuration study, and deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. The evaluation page measures retrieval on a test set of 32 questions with known answers (see the engineering notes).
+**Not built yet:** the HNSW vs FAISS benchmark, the configuration study, and deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. The evaluation page measures retrieval on a test set of 32 questions with known answers (see the engineering notes) and keeps a history of runs. Students rate each answer, and admins turn unhelpful answers into new test questions from the Feedback page.
 
 **Deployment plan (to do):**
 - [x] PostgreSQL on Neon, migrations applied
@@ -41,7 +41,8 @@ Personal project in active development, started October 2026.
         │  HTTP / JSON
         ▼
  API server (Node.js, Express, Prisma)  ──────►  PostgreSQL
-        │  HTTP / JSON                           documents, chunks, embeddings, feedback
+        │  HTTP / JSON                           documents, chunks, embeddings,
+        │                                        feedback, evaluation runs
         ├──────────────────────────────────────►  Claude API (Haiku 5.5)
         │                                          rewrites follow-ups for search,
         │                                          writes the answer from the passages
@@ -57,7 +58,7 @@ Personal project in active development, started October 2026.
 
 - **API server** (`api/`): handles uploads, PDF text extraction, chunking, and all database access through Prisma. It calls the ML service over HTTP.
 - **ML service** (`ml/`): a Python service, because the embedding model, FAISS and the HNSW index all live in the Python ecosystem. It loads the model once at startup, embeds a whole document's chunks in one batched request, and keeps its search indexes in memory, built from Postgres.
-- **Web** (`web/`): an Ask page (a conversation with cited answers, PDF page numbers on every source, and a thumbs up or down on each turn), a knowledge-base page (upload, list, delete), an inspector that shows how each document was processed, and an evaluation page.
+- **Web** (`web/`): an Ask page (a conversation with cited answers, PDF page numbers on every source, and a thumbs up or down on each turn), a knowledge-base page (upload, list, delete), an inspector that shows how each document was processed, an evaluation page with its run history, and a Feedback page for admins.
 
 ### Ingestion pipeline
 
@@ -94,7 +95,18 @@ Only the last 6 turns are sent. Long pasted text isn't rewritten, and if the rew
 
 ### Feedback
 
-Each turn asks "Did this help?". A thumbs-down also asks what the student was looking for (optional), because those questions show what the documents or the search are missing. The API stores the question, what was searched, the answer, and a copy of the sources shown (document, passage number, pages), not chunk IDs, because re-processing a document replaces its chunks. It stores no account or personal data, and the comment box asks students to leave personal details out. A student can change their vote afterwards. `GET /api/feedback?helpful=false` lists the unhelpful answers with their comments.
+Each turn asks "Did this help?". A thumbs-down also asks what the student was looking for (optional), because those questions show what the documents or the search are missing. The API stores the question, what was searched, the answer, and a copy of the sources shown (document, passage number, pages), not chunk IDs, because re-processing a document replaces its chunks. It stores no account or personal data, and the comment box asks students to leave personal details out. A student can change their vote afterwards.
+
+### The admin loop: from feedback to measurement
+
+Feedback is only useful if someone acts on it, so the app closes the loop:
+
+1. **Review:** the Feedback page lists the unhelpful answers nobody has looked at, with the student's comment, the sources they saw and the answer.
+2. **Decide:** each one is either *added to a test set*, *missing from the documents* (no document answers it: a list of what to upload next), or *dismissed*.
+3. **Add to a test set:** the admin searches the documents, selects a short phrase in every passage that answers, and saves. The API checks that every quote is in a passage (otherwise the evaluation couldn't score the question), refuses a question the set already asks, gives it an id from its words, and appends it to the JSON file in the same layout as the hand-written questions, so `git diff` shows only the new lines. Writes go one at a time, through a temporary file renamed into place.
+4. **Measure:** every evaluation run is saved with its scores, where each search ranked each question, the settings that shape retrieval (chunk size and overlap, fusion settings) and the git commit, marked when the code had uncommitted changes. The Evaluation page lists past runs and compares each with the previous run at the same k: which questions are now found, now missed, or moved, and which are new.
+
+So a student's "this didn't help" becomes a test question, and every later change to chunking or search is checked against it.
 
 Postgres stays the source of truth and the search indexes are a copy of it in memory, so every upload, re-process and delete triggers a rebuild.
 
@@ -215,10 +227,13 @@ Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. W
 | `POST` | `/api/documents/:id/reprocess` | Re-chunk and re-embed a document from its stored text |
 | `DELETE` | `/api/documents/:id` | Delete a document and, by cascade, its chunks |
 | `GET` | `/api/evaluation/test-sets` | List the test sets in `eval/` |
-| `POST` | `/api/evaluation/run` | Run a test set through every search mode and score it: recall@k and MRR for each question and overall (JSON: `testSet`, the file name without `.json`, optional `k`, default 5) |
+| `POST` | `/api/evaluation/test-sets/:id/questions` | Add a question to a test set (JSON: `question`, `kind`: `exact` or `meaning`, `answers`: quotes from the passages that answer it, optional `feedbackId`, then marked as added). 422 lists any quote found in no passage, 409 for a question already in the set |
+| `POST` | `/api/evaluation/run` | Run a test set through every search mode and score it: recall@k and MRR for each question and overall (JSON: `testSet`, the file name without `.json`, optional `k`, default 5). The run is saved to the history |
+| `GET` | `/api/evaluation/runs` | Past runs of a test set, newest first, with their scores, per-question ranks, settings and git commit (`?testSet=student-handbook`) |
 | `POST` | `/api/feedback` | Save a verdict on one turn (JSON: `question`, `searchQuery`, `helpful`, `answer` or null, `sources`: `{ documentId, filename, chunkIndex, pageStart, pageEnd }`, optional `comment`). Returns its `id` |
 | `PATCH` | `/api/feedback/:id` | Change the vote (`helpful`) or add a `comment` |
-| `GET` | `/api/feedback` | The latest 200 verdicts, newest first, with counts (optional `?helpful=false` for the unhelpful ones only) |
+| `GET` | `/api/feedback` | The latest 200 verdicts, newest first, with counts (optional `?helpful=false`, and `?status=OPEN`, `ADDED`, `MISSING` or `DISMISSED`) |
+| `PATCH` | `/api/feedback/:id/review` | An admin's review: `status` `MISSING`, `DISMISSED` or back to `OPEN` (`ADDED` is set only by adding the question to a test set) |
 
 ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, `POST /query` takes `{ "text": "...", "k": 5 }` (optional `parts` to embed instead of the whole text, and `ef_search`) and returns the token count, embeddings, both searches' results and each found passage's similarity, and `POST /reindex` rebuilds the indexes. Interactive docs are at http://localhost:8000/docs.
 
