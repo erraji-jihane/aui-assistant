@@ -27,6 +27,8 @@ model Chunk {
   document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
   content     String   // the chunk's text
   chunkIndex  Int      // order within the document (0, 1, 2, ...)
+  pageStart   Int?     // first and last PDF page the chunk covers; null for text files
+  pageEnd     Int?
   embedding   Float[]  // vector of floats (the embedding)
   createdAt   DateTime @default(now())
 
