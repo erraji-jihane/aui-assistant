@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { addQuestion, listTestSets, QuestionRefused, runEvaluation, TestSetError } from "../services/evaluationService";
+import { addQuestion, listRuns, listTestSets, QuestionRefused, runEvaluation, TestSetError } from "../services/evaluationService";
 import { readNewQuestion } from "../services/testSetFile";
 
 const DEFAULT_K = 5;
@@ -42,4 +42,11 @@ export async function addQuestionController(req: Request<{ id: string }>, res: R
     if (err instanceof TestSetError) return res.status(422).json({ error: err.message });
     throw err;
   }
+}
+
+// Past runs of a test set, newest first: ?testSet=student-handbook
+export async function listRunsController(req: Request, res: Response) {
+  const testSet = req.query.testSet;
+  if (typeof testSet !== "string" || !testSet) return res.status(400).json({ error: "Choose a test set" });
+  return res.json(await listRuns(testSet));
 }

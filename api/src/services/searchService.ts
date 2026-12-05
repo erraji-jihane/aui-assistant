@@ -12,9 +12,9 @@ export function isSearchMode(value: unknown): value is SearchMode {
 
 // How many chunks each search returns. Only each search's top k are merged; the deeper list shows
 // where one search ranked a chunk the other search found
-const CANDIDATES = 50;
+export const CANDIDATES = 50;
 // Reciprocal Rank Fusion's usual constant
-const RRF_K = 60;
+export const RRF_K = 60;
 
 // Both searches in one call to the ML service: by meaning (embed the text, find the closest vectors in
 // the HNSW index) and by keywords (BM25). Separate calls to count tokens, embed and search, one after

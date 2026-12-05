@@ -1,8 +1,11 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { findRelevant, scoreRanking, summarize, type Kind, type Score, type Summary, type TestQuestion } from "./evaluationMetrics";
-import { SEARCH_MODES, searchPassages, type SearchMode } from "./searchService";
+import { CANDIDATES, RRF_K, SEARCH_MODES, searchPassages, type SearchMode } from "./searchService";
+import { CHUNK_OVERLAP, CHUNK_SIZE } from "./documentService";
 import { findDuplicate, formatTestSet, questionId, type NewQuestion } from "./testSetFile";
 import { markAdded, reviewError } from "./feedbackService";
 
@@ -11,6 +14,7 @@ const TEST_SET_DIR = path.resolve(__dirname, "../../../eval");
 const TEST_SET_ID = /^[a-z0-9-]+$/; // the file name without .json; also keeps paths inside TEST_SET_DIR
 const KINDS: Kind[] = ["exact", "meaning"];
 const PREVIEW_CHARS = 160;
+const RUN_HISTORY = 50; // runs listed per test set
 
 type TestSet = { name: string; description: string | null; questions: TestQuestion[] };
 type ModeSummary = { all: Summary; exact: Summary; meaning: Summary; medianMs: number };
@@ -205,15 +209,57 @@ export async function runEvaluation(testSetId: string, k: number) {
     })
   ) as Record<SearchMode, ModeSummary>;
 
+  const skipped = questions.length - scored.length;
+  const tookMs = Date.now() - startedAt;
+  const ranks = Object.fromEntries(
+    scored.map((q) => [q.id, Object.fromEntries(SEARCH_MODES.map((mode) => [mode, q.results![mode].firstRank]))])
+  );
+  const runId = await saveRun({ testSet: testSetId, k, scored: scored.length, skipped, passages: passages.length, summary, ranks, tookMs });
+
   return {
+    runId,
     testSet: { id: testSetId, name: set.name, description: set.description },
     k,
     passages: passages.length,
-    skipped: questions.length - scored.length,
+    skipped,
     unmatchedQuotes: questions.flatMap((q) => q.unmatched.map((quote) => ({ questionId: q.id, quote }))),
     summary,
     questions,
     ranAt: new Date().toISOString(),
-    tookMs: Date.now() - startedAt,
+    tookMs,
   };
+}
+
+const REPO_DIR = path.resolve(__dirname, "../../..");
+
+// The commit the code is at, and whether it has uncommitted changes, so a run can be traced back to the
+// code that produced it. null when git isn't available (a deployed copy)
+async function gitVersion() {
+  const git = (...args: string[]) =>
+    new Promise<string>((resolve, reject) =>
+      execFile("git", args, { cwd: REPO_DIR, timeout: 5000 }, (err, stdout) => (err ? reject(err) : resolve(stdout.trim())))
+    );
+  try {
+    const [commit, changes] = await Promise.all([git("rev-parse", "--short", "HEAD"), git("status", "--porcelain", "--", "api", "ml")]);
+    return { commit, uncommitted: changes !== "" };
+  } catch {
+    return { commit: null, uncommitted: null };
+  }
+}
+
+// Kept so runs can be compared over time. A failed save doesn't lose the run's results: runId is null
+async function saveRun(run: Omit<Prisma.EvaluationRunCreateInput, "config">) {
+  try {
+    const config = { chunkSize: CHUNK_SIZE, chunkOverlap: CHUNK_OVERLAP, candidates: CANDIDATES, rrfK: RRF_K, ...(await gitVersion()) };
+    const saved = await prisma.evaluationRun.create({ data: { ...run, config }, select: { id: true } });
+    return saved.id;
+  } catch (err) {
+    console.error("Saving the evaluation run failed:", err);
+    return null;
+  }
+}
+
+// The latest runs of a test set, newest first
+export async function listRuns(testSetId: string) {
+  return prisma.evaluationRun.findMany({ where: { testSet: testSetId }, orderBy: { createdAt: "desc" }, take: RUN_HISTORY });
 }
