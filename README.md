@@ -155,7 +155,7 @@ Recall@5 is the share of the passages that answer which made the top 5, averaged
 
 The three questions hybrid misses at 5 results:
 - *Phone number of the Language Center:* the phone directory is split across two passages, and every search returns the first half; the extension is in the second.
-- *How much is the registration fee?:* keyword search ranks the answer 3rd, but in the merge it ties with the passage meaning search ranked 3rd, loses the tie and comes 6th. A question for the configuration study (M6).
+- *How much is the registration fee?:* keyword search ranks the answer 3rd, but in the merge it ties with the passage meaning search ranked 3rd, loses the tie and comes 6th. Other tie-breaks were tested on all 32 questions: letting keyword results win ties, or alternating between the searches, answered fewer questions at 3 results (26 instead of 28) and didn't fix this one, and breaking ties by cosine similarity changed nothing. So meaning results still win ties.
 - *What GPA do I need to join the honors program?:* every search returns the passage on keeping a 3.5 GPA once in the program. It has the right number, but the label counts only the passage on who can apply.
 
 **Follow-ups are rewritten before they're searched, because on their own they find the wrong passages.** In a conversation about cars on campus, the follow-up "And what about freshmen?" searched as written returns course-level and attendance passages (top score 0.52). Rewritten as "What are the rules for having a car on campus as a freshman?", it returns the driving and parking regulations (top score 0.65).
