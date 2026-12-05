@@ -3,8 +3,10 @@ import { GraduationCap } from "lucide-react";
 import DocumentsPage from "./pages/DocumentsPage";
 import InspectorPage from "./pages/InspectorPage";
 import AskPage from "./pages/AskPage";
+import EvaluationPage from "./pages/EvaluationPage";
 
-// Tiny hash router: "#/ask" opens search, "#/inspect/<id>" the Inspector, anything else the Documents view
+// Tiny hash router: "#/ask" opens search, "#/evaluation" the evaluation, "#/inspect/<id>" the Inspector,
+// anything else the Documents view
 function useHash() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -19,6 +21,7 @@ function App() {
   const hash = useHash();
   const inspectId = hash.startsWith("#/inspect/") ? hash.slice("#/inspect/".length) : null;
   const asking = hash === "#/ask";
+  const evaluating = hash === "#/evaluation";
 
   const navLink = (href: string, label: string, active: boolean) => (
     <a
@@ -42,13 +45,22 @@ function App() {
           </a>
           <nav className="ml-auto flex items-center gap-1">
             {navLink("#/ask", "Ask", asking)}
-            {navLink("#/", "Knowledge base", !asking)}
+            {navLink("#/", "Knowledge base", !asking && !evaluating)}
+            {navLink("#/evaluation", "Evaluation", evaluating)}
           </nav>
         </div>
       </header>
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
-        {inspectId ? <InspectorPage id={inspectId} /> : asking ? <AskPage /> : <DocumentsPage />}
+        {inspectId ? (
+          <InspectorPage id={inspectId} />
+        ) : asking ? (
+          <AskPage />
+        ) : evaluating ? (
+          <EvaluationPage />
+        ) : (
+          <DocumentsPage />
+        )}
       </main>
     </div>
   );
