@@ -48,5 +48,40 @@ model Feedback {
   sources     Json
   createdAt   DateTime @default(now())
 
+  // An admin's review
+  status      FeedbackStatus @default(OPEN)
+  testSet     String?   // when ADDED: the test set its question went to
+  questionId  String?   // and the question's id there
+  reviewedAt  DateTime?
+
   @@index([createdAt])
+  @@index([status])
+}
+
+// Where an admin's review of feedback ended
+enum FeedbackStatus {
+  OPEN       // not reviewed yet
+  ADDED      // its question, with quotes from the passages that answer it, joined a test set
+  MISSING    // the documents don't answer it: a document to add
+  DISMISSED  // nothing to do (the answer was right, or the question is off topic)
+}
+
+// One run of the evaluation, kept so runs can be compared over time
+model EvaluationRun {
+  id         String   @id @default(cuid())
+  testSet    String   // the test set's id: its file name without .json
+  k          Int
+  scored     Int      // questions scored
+  skipped    Int      // questions with no quote found in any passage
+  passages   Int      // passages in the knowledge base at the time
+  summary    Json     // per search mode: { all, exact, meaning, medianMs }
+  // Where each search ranked each question's first answering passage: { questionId: { hybrid, meaning, keywords } },
+  // a rank from 1 or null when outside the top k. Shows which questions changed between two runs
+  ranks      Json
+  // What shapes retrieval: chunk size and overlap, the fusion settings, and the code's git commit
+  config     Json
+  tookMs     Int
+  createdAt  DateTime @default(now())
+
+  @@index([testSet, createdAt])
 }
