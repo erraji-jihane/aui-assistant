@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import {
   AlertCircle,
@@ -18,6 +18,8 @@ import {
   Search,
   ShieldCheck,
   TextSearch,
+  ThumbsDown,
+  ThumbsUp,
   Wallet,
 } from "lucide-react";
 import {
@@ -46,7 +48,9 @@ const TOPICS = [
 const HISTORY_TURNS = 6;
 const STORAGE_KEY = "aui-assistant:conversation";
 
-type ChatTurn = { question: string; data: AskResponse };
+// What the student said about a turn, once it was saved
+type TurnFeedback = { id: string; helpful: boolean; commented: boolean };
+type ChatTurn = { question: string; data: AskResponse; feedback?: TurnFeedback };
 
 // The conversation lives in this tab's sessionStorage, so it survives opening a passage in the
 // Inspector and coming back. Storage can be blocked or full, so every access is guarded
@@ -239,7 +243,153 @@ function Toggle(props: { open: boolean; onClick: () => void; label: string }) {
   );
 }
 
-function TurnView({ turn, index, latest, ref }: { turn: ChatTurn; index: number; latest: boolean; ref?: Ref<HTMLLIElement> }) {
+async function sendJson(url: string, method: "POST" | "PATCH", body: unknown) {
+  const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || "Something went wrong");
+  return json;
+}
+
+function VoteButton(props: { active: boolean; disabled: boolean; onClick: () => void; label: string; icon: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={props.onClick}
+      disabled={props.disabled}
+      aria-pressed={props.active}
+      aria-label={props.label}
+      title={props.label}
+      className={`rounded-md p-1.5 disabled:opacity-50 ${props.active ? "bg-forest-light text-forest" : "text-muted hover:bg-white hover:text-forest"}`}
+    >
+      {props.icon}
+    </button>
+  );
+}
+
+// Did this turn help? A "no" asks what the student was looking for: those questions show what the
+// documents or the search are missing. Rendered inside the turn's row of toggles: the comment box
+// takes a whole line of its own
+function FeedbackBar(props: { turn: ChatTurn; onChange: (feedback: TurnFeedback) => void }) {
+  const { turn, onChange } = props;
+  const { feedback } = turn;
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [comment, setComment] = useState("");
+
+  const vote = async (helpful: boolean) => {
+    if (sending || feedback?.helpful === helpful) return;
+    setSending(true);
+    setError("");
+    try {
+      if (feedback) {
+        await sendJson(`${API_URL}/api/feedback/${feedback.id}`, "PATCH", { helpful });
+        onChange({ ...feedback, helpful });
+      } else {
+        const { data } = turn;
+        const { id } = await sendJson(`${API_URL}/api/feedback`, "POST", {
+          question: turn.question,
+          searchQuery: data.searchQuery,
+          helpful,
+          answer: data.answer ? answerText(data.answer) : null,
+          sources: data.results.map((r) => ({
+            documentId: r.documentId,
+            filename: r.filename,
+            chunkIndex: r.chunkIndex,
+            pageStart: r.pageStart ?? null,
+            pageEnd: r.pageEnd ?? null,
+          })),
+        });
+        onChange({ id, helpful, commented: false });
+      }
+    } catch {
+      setError("Couldn't send that");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const sendComment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!feedback || !comment.trim() || sending) return;
+    setSending(true);
+    setError("");
+    try {
+      await sendJson(`${API_URL}/api/feedback/${feedback.id}`, "PATCH", { comment });
+      onChange({ ...feedback, commented: true });
+    } catch {
+      setError("Couldn't send that");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const askWhy = feedback?.helpful === false && !feedback.commented;
+
+  return (
+    <>
+      <div className="flex items-center gap-1 text-muted sm:ml-auto">
+        <span className="mr-1">{error ? <span className="text-terracotta">{error}</span> : feedback ? "Thanks for the feedback" : "Did this help?"}</span>
+        <VoteButton
+          active={feedback?.helpful === true}
+          disabled={sending}
+          onClick={() => vote(true)}
+          label="Yes, this helped"
+          icon={<ThumbsUp size={15} />}
+        />
+        <VoteButton
+          active={feedback?.helpful === false}
+          disabled={sending}
+          onClick={() => vote(false)}
+          label="No, this didn't help"
+          icon={<ThumbsDown size={15} />}
+        />
+      </div>
+
+      {askWhy && (
+        <form onSubmit={sendComment} className="w-full rounded-xl bg-white p-4">
+          <label htmlFor={`why-${feedback.id}`} className="font-medium">
+            What were you looking for?
+          </label>
+          <p className="mt-0.5 text-xs text-muted">
+            Optional. It shows what the documents are missing. Please leave out personal details.
+          </p>
+          <textarea
+            id={`why-${feedback.id}`}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            rows={2}
+            maxLength={1000}
+            className="mt-2 w-full resize-y rounded-lg bg-cream px-3 py-2 leading-relaxed placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-forest/30"
+            placeholder="e.g. how much a parking permit costs"
+          />
+          <div className="mt-2 flex justify-end">
+            <button
+              type="submit"
+              disabled={!comment.trim() || sending}
+              className="rounded-lg bg-forest px-3 py-1.5 font-medium text-cream hover:bg-forest-dark disabled:opacity-50"
+            >
+              Send
+            </button>
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+
+function TurnView({
+  turn,
+  index,
+  latest,
+  ref,
+  onFeedback,
+}: {
+  turn: ChatTurn;
+  index: number;
+  latest: boolean;
+  ref?: Ref<HTMLLIElement>;
+  onFeedback: (feedback: TurnFeedback) => void;
+}) {
   const { data } = turn;
   // Sources stay open on the latest turn and fold away when a newer one arrives, unless toggled by hand
   const [sourcesToggle, setSourcesToggle] = useState<boolean | null>(null);
@@ -275,13 +425,14 @@ function TurnView({ turn, index, latest, ref }: { turn: ChatTurn; index: number;
 
       {data.results.length > 0 && (
         <>
-          <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <Toggle
               open={sourcesOpen}
               onClick={() => setSourcesToggle(!sourcesOpen)}
               label={`${data.results.length} ${data.results.length === 1 ? "source" : "sources"}`}
             />
             <Toggle open={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)} label="How they were found" />
+            <FeedbackBar turn={turn} onChange={onFeedback} />
           </div>
 
           {detailsOpen && (
@@ -412,7 +563,16 @@ function AskPage() {
         <ol className="space-y-10" aria-label="Conversation">
           {turns.map((turn, i) => {
             const latest = i === turns.length - 1 && pending === null;
-            return <TurnView key={i} turn={turn} index={i} latest={latest} ref={latest ? latestRef : undefined} />;
+            return (
+              <TurnView
+                key={i}
+                turn={turn}
+                index={i}
+                latest={latest}
+                ref={latest ? latestRef : undefined}
+                onFeedback={(feedback) => setTurns((prev) => prev.map((t, j) => (j === i ? { ...t, feedback } : t)))}
+              />
+            );
           })}
           {pending !== null && (
             <li ref={latestRef} className="scroll-mt-4 space-y-3">
