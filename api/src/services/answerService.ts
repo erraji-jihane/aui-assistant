@@ -12,7 +12,13 @@ const REWRITE_PROMPT = `You turn a student's follow-up question into a standalon
 
 Replace words like "it", "that" or "this course" with what they refer to. Keep course codes, names and numbers exactly as written. If the question already stands on its own, return it unchanged. Reply with only the question.`;
 
-type Passage = { filename: string; chunkIndex: number; content: string };
+type Passage = { filename: string; chunkIndex: number; pageStart: number | null; pageEnd: number | null; content: string };
+
+// "page 22" or "pages 22-23", so an answer can say where in the PDF it found something
+function pageLabel(passage: Passage) {
+  if (passage.pageStart === null || passage.pageEnd === null) return null;
+  return passage.pageStart === passage.pageEnd ? `page ${passage.pageStart}` : `pages ${passage.pageStart}-${passage.pageEnd}`;
+}
 
 // One earlier exchange of the conversation, as the page sends it back
 export type Turn = { question: string; answer: string };
@@ -73,7 +79,7 @@ export async function answerFromPassages(question: string, passages: Passage[], 
           ...passages.map((passage) => ({
             type: "document" as const,
             source: { type: "text" as const, media_type: "text/plain" as const, data: passage.content },
-            title: `${passage.filename}, passage ${passage.chunkIndex}`,
+            title: [passage.filename, pageLabel(passage), `passage ${passage.chunkIndex}`].filter(Boolean).join(", "),
             citations: { enabled: true },
           })),
           { type: "text", text: question },

@@ -88,7 +88,14 @@ export async function searchPassages(query: string, k: number, mode: SearchMode 
   // chunk was most of this query's time
   const chunks = await prisma.chunk.findMany({
     where: { id: { in: top } },
-    select: { id: true, chunkIndex: true, content: true, document: { select: { id: true, filename: true } } },
+    select: {
+      id: true,
+      chunkIndex: true,
+      pageStart: true,
+      pageEnd: true,
+      content: true,
+      document: { select: { id: true, filename: true } },
+    },
   });
   const chunksById = new Map(chunks.map((c) => [c.id, c]));
 
@@ -115,6 +122,9 @@ export async function searchPassages(query: string, k: number, mode: SearchMode 
         {
           chunkId: id,
           chunkIndex: chunk.chunkIndex,
+          // The PDF pages the passage covers, or null (a text file, or chunked before pages were recorded)
+          pageStart: chunk.pageStart,
+          pageEnd: chunk.pageEnd,
           documentId: chunk.document.id,
           filename: chunk.document.filename,
           content: chunk.content,
