@@ -7,6 +7,7 @@ import uploadRouter from "./routes/upload";
 import documentsRouter from "./routes/documents";
 import searchRouter from "./routes/search";
 import evaluationRouter from "./routes/evaluation";
+import feedbackRouter from "./routes/feedback";
 
 
 dotenv.config();
@@ -20,6 +21,7 @@ app.use("/api", uploadRouter);
 app.use("/api", documentsRouter);
 app.use("/api", searchRouter);
 app.use("/api", evaluationRouter);
+app.use("/api", feedbackRouter);
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
