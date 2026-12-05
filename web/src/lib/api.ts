@@ -13,6 +13,9 @@ export type DocumentRow = {
 export type InspectChunk = {
   id: string;
   index: number;
+  // The PDF pages the passage covers, or null (a text file, or chunked before pages were recorded)
+  pageStart: number | null;
+  pageEnd: number | null;
   content: string;
   wordCount: number;
   charCount: number;

@@ -77,6 +77,8 @@ export async function inspectDocument(id: string) {
     return {
       id: c.id,
       index: c.chunkIndex,
+      pageStart: c.pageStart,
+      pageEnd: c.pageEnd,
       content: c.content,
       wordCount,
       charCount: c.content.length,

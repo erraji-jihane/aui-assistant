@@ -253,7 +253,15 @@ function PassageDetail(props: { chunk: InspectChunk; report: InspectReport; maxA
   const overlap = chunk.overlapWords;
   const cutoff = Math.max(overlap, chunk.keptWords);
 
+  const pages =
+    chunk.pageStart === null || chunk.pageEnd === null
+      ? null
+      : chunk.pageStart === chunk.pageEnd
+        ? `PDF page ${chunk.pageStart}`
+        : `PDF pages ${chunk.pageStart}–${chunk.pageEnd}`;
+
   const facts = [
+    pages,
     `${chunk.wordCount} words · ${chunk.tokens} tokens${chunk.overLimit ? ` (limit ${config.maxTokens})` : ""}`,
     overlap > 0 ? `First ${overlap} words repeat passage #${chunk.index - 1}` : "First passage",
     chunk.simPrev !== null ? `Similarity to #${chunk.index - 1}: ${chunk.simPrev.toFixed(2)}` : null,
