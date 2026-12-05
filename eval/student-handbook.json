@@ -68,6 +68,36 @@
       "answers": ["CIP 1001 – Human Development in Morocco − CIP 1002 – The Role of Civil Society in Human Development"]
     },
     {
+      "id": "registration-fee",
+      "question": "How much is the registration fee?",
+      "kind": "exact",
+      "answers": ["Registration Fees — 5,100 MAD"]
+    },
+    {
+      "id": "speed-limit",
+      "question": "What is the speed limit on campus?",
+      "kind": "exact",
+      "answers": ["Maximum Speed: 20 Km / hour"]
+    },
+    {
+      "id": "security-phone",
+      "question": "What is the phone number of campus security?",
+      "kind": "exact",
+      "answers": ["Security: 2222", "the security by (-ext. 2222)", "Emergency number (Central Security): Ext: (05-35-86)- 2222"]
+    },
+    {
+      "id": "honors-gpa",
+      "question": "What GPA do I need to join the honors program?",
+      "kind": "exact",
+      "answers": ["Students who have a minimum cumulative GPA of 3.5, have at least four semesters remaining"]
+    },
+    {
+      "id": "cip-hours",
+      "question": "How many hours of community service do I need before CIP 2100?",
+      "kind": "exact",
+      "answers": ["students must have completed a minimum of 60 documented hours of community"]
+    },
+    {
       "id": "car-on-campus",
       "question": "Can I have a car on campus?",
       "kind": "meaning",
@@ -133,6 +163,54 @@
       "question": "What if I miss an exam because I was in hospital?",
       "kind": "meaning",
       "answers": ["they must provide evidence to the DSA that they were hospitalized"]
+    },
+    {
+      "id": "curfew",
+      "question": "What time do I have to be back on campus at night?",
+      "kind": "meaning",
+      "answers": ["must do so by 12:00am (midnight), Sunday through Thursday"]
+    },
+    {
+      "id": "pets",
+      "question": "Can I keep a cat in my dorm room?",
+      "kind": "meaning",
+      "answers": ["Animals or pets are not permitted in all AUI residences, except fish in an aquarium"]
+    },
+    {
+      "id": "library-hours",
+      "question": "When is the library open?",
+      "kind": "meaning",
+      "answers": ["Monday to Thursday: 8:30am to 2:00am Friday 8:30am to 12:00am"]
+    },
+    {
+      "id": "late-payment",
+      "question": "What is the penalty if I pay my tuition late?",
+      "kind": "meaning",
+      "answers": ["a late-payment fee equal to 2% of the outstanding balance for each late business week"]
+    },
+    {
+      "id": "laundry",
+      "question": "Where can I wash my clothes?",
+      "kind": "meaning",
+      "answers": ["washing and drying machines in the basements of Building 36 and 39"]
+    },
+    {
+      "id": "lost-key",
+      "question": "I lost my room key, what should I do?",
+      "kind": "meaning",
+      "answers": ["Students who have lost their keys should check first with the Lost and Found", "Lost key: 300 MAD", "LK Lost key 300"]
+    },
+    {
+      "id": "printing-top-up",
+      "question": "How do I add money to my printing account?",
+      "kind": "meaning",
+      "answers": ["Each student has a printing account that can be topped up at the Business Office"]
+    },
+    {
+      "id": "alcohol",
+      "question": "Can I drink alcohol on campus?",
+      "kind": "meaning",
+      "answers": ["distribute illegal drugs or alcoholic substances or any prescription drugs on university grounds"]
     }
   ]
 }
