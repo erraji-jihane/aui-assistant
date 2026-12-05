@@ -1,0 +1,138 @@
+{
+  "name": "Student handbook 2026-2027",
+  "description": "Questions a student would ask about the 2026-2027 Student Handbook: phone extensions, course codes, fees, campus rules and services.",
+  "questions": [
+    {
+      "id": "health-center-phone",
+      "question": "What is the phone extension of the Health Center?",
+      "kind": "exact",
+      "answers": ["Health Center : 2057", "the nurse on duty @ (2057)", "healthcenter@aui.ma (ext.2057)"]
+    },
+    {
+      "id": "library-phone",
+      "question": "What is the library's phone number?",
+      "kind": "exact",
+      "answers": ["Library: 2190"]
+    },
+    {
+      "id": "its-phone",
+      "question": "How do I call ITS?",
+      "kind": "exact",
+      "answers": [
+        "Information Technology Services (ITS) : 666",
+        "For emergency problems only, call Ext. 666",
+        "Phone (regular hours) Ext. 666 or 0535 86 24 00",
+        "call ext. 666 or 0535 86 24 00"
+      ]
+    },
+    {
+      "id": "sse-phone",
+      "question": "What is the extension of the School of Science & Engineering?",
+      "kind": "exact",
+      "answers": ["School of Science & Engineering (SSE) : 2114"]
+    },
+    {
+      "id": "counseling-phone",
+      "question": "What number do I dial to reach counseling?",
+      "kind": "exact",
+      "answers": ["Counseling: 2034 Or 3136", "Room 108 – Ext 2034"]
+    },
+    {
+      "id": "language-center-phone",
+      "question": "Phone number of the Language Center",
+      "kind": "exact",
+      "answers": ["Language Center: 2420"]
+    },
+    {
+      "id": "cle-phone",
+      "question": "How can I reach the Center for Learning Excellence by phone?",
+      "kind": "exact",
+      "answers": ["Center for Learning Excellence (CLE) : 4357"]
+    },
+    {
+      "id": "dining-phone",
+      "question": "Dining services extension",
+      "kind": "exact",
+      "answers": ["Dining Services : 2709"]
+    },
+    {
+      "id": "fye-1101",
+      "question": "What is FYE 1101?",
+      "kind": "exact",
+      "answers": ["FYE 1101 & 1102 Seminars The FYE seminars equip students with essential knowledge and skills"]
+    },
+    {
+      "id": "cip-1001-1002",
+      "question": "What are CIP 1001 and CIP 1002 about?",
+      "kind": "exact",
+      "answers": ["CIP 1001 – Human Development in Morocco − CIP 1002 – The Role of Civil Society in Human Development"]
+    },
+    {
+      "id": "car-on-campus",
+      "question": "Can I have a car on campus?",
+      "kind": "meaning",
+      "answers": [
+        "It is obligatory for all drivers - students, teachers, staff, and visitors - to strictly abide by",
+        "Parking is allowed in the parking lots only"
+      ]
+    },
+    {
+      "id": "pay-tuition",
+      "question": "How do I pay my tuition fees?",
+      "kind": "meaning",
+      "answers": [
+        "The full amount of tuition and fees is due and payable prior to the start of each academic term",
+        "Payment may be remitted by wire transfer, cash deposit at a bank, online credit card payment, or certified bank check"
+      ]
+    },
+    {
+      "id": "cheating",
+      "question": "What happens if I cheat on an exam?",
+      "kind": "meaning",
+      "answers": [
+        "makes the offenders subject to profound consequences, including suspension",
+        "Cheating on examinations and quizzes or on written assignments, illegally obtaining exams"
+      ]
+    },
+    {
+      "id": "withdrawal-refund",
+      "question": "Do I get money back if I withdraw from the university?",
+      "kind": "meaning",
+      "answers": [
+        "A student who withdraws from the University in accordance with official procedures is eligible for a refund",
+        "Deduction of the non-refundable pre-registration fee, plus on-campus consumption",
+        "During the first five class days 75% refunded 25% maintained"
+      ]
+    },
+    {
+      "id": "damage-deposit",
+      "question": "How much is the damage deposit?",
+      "kind": "meaning",
+      "answers": ["a deposit of 3,000 MAD at the start of the first semester to cover any damage"]
+    },
+    {
+      "id": "motorbike-parking",
+      "question": "Where can I park my motorbike?",
+      "kind": "meaning",
+      "answers": ["designated motorcycles and bicycles parking bays"]
+    },
+    {
+      "id": "being-followed",
+      "question": "What should I do if I think someone is following me?",
+      "kind": "meaning",
+      "answers": ["What to do if you feel you are being followed"]
+    },
+    {
+      "id": "shuttle",
+      "question": "Is there a bus to get to and from campus?",
+      "kind": "meaning",
+      "answers": ["Use the Van Shuttle. The Shuttle can take you to and from campus"]
+    },
+    {
+      "id": "missed-exam-hospital",
+      "question": "What if I miss an exam because I was in hospital?",
+      "kind": "meaning",
+      "answers": ["they must provide evidence to the DSA that they were hospitalized"]
+    }
+  ]
+}
