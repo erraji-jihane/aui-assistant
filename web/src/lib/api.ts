@@ -122,6 +122,47 @@ export type AskResponse = SearchResponse & {
 // One earlier exchange, sent back with a follow-up so the answer can use the conversation
 export type HistoryTurn = { question: string; answer: string };
 
+// GET /api/evaluation/test-sets. `error`: why the file couldn't be read
+export type TestSetInfo = { id: string; name: string; description: string | null; questions: number; error: string | null };
+
+export type EvaluationSummary = {
+  questions: number;
+  answered: number; // questions with a passage that answers in the top k
+  recall: number; // mean share of the answering passages that made the top k
+  mrr: number; // mean of 1 / rank of the first answering passage (0 when none is in the top k)
+};
+
+export type EvaluationModeResult = {
+  firstRank: number | null; // null: no answering passage in the top k
+  recall: number;
+  reciprocalRank: number;
+  tookMs: number;
+  top: { chunkIndex: number; filename: string; relevant: boolean; preview: string }[];
+};
+
+export type EvaluationQuestion = {
+  id: string;
+  question: string;
+  kind: "exact" | "meaning";
+  answers: string[]; // quotes from the passages that answer
+  expected: { chunkIndex: number | null; filename: string | null }[]; // the passages that contain a quote
+  unmatched: string[]; // quotes found in no passage
+  results: Record<SearchMode, EvaluationModeResult> | null; // null: skipped, no passage contains its quotes
+};
+
+// POST /api/evaluation/run
+export type EvaluationResult = {
+  testSet: { id: string; name: string; description: string | null };
+  k: number;
+  passages: number;
+  skipped: number;
+  unmatchedQuotes: { questionId: string; quote: string }[];
+  summary: Record<SearchMode, { all: EvaluationSummary; exact: EvaluationSummary; meaning: EvaluationSummary; medianMs: number }>;
+  questions: EvaluationQuestion[];
+  ranAt: string;
+  tookMs: number;
+};
+
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
