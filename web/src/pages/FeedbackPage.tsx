@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, ChevronDown, FileQuestion, Loader2, MessageSquare, RotateCcw, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, FileQuestion, ListPlus, Loader2, MessageSquare, RotateCcw, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { API_URL, pageLabel, type FeedbackItem, type FeedbackList, type FeedbackStatus } from "../lib/api";
 import StatTile from "../components/StatTile";
+import AddToTestSet, { type AddedQuestion } from "../components/AddToTestSet";
 
 type View = "review" | "missing" | "added" | "dismissed" | "helpful" | "all";
 type Summary = FeedbackList["summary"];
@@ -66,9 +67,15 @@ function StatusLine(props: { item: FeedbackItem }) {
   return null;
 }
 
-function FeedbackCard(props: { item: FeedbackItem; busy: boolean; onReview: (status: FeedbackStatus) => void }) {
-  const { item, busy, onReview } = props;
+function FeedbackCard(props: {
+  item: FeedbackItem;
+  busy: boolean;
+  onReview: (status: FeedbackStatus) => void;
+  onAdded: (added: AddedQuestion, testSetName: string) => void;
+}) {
+  const { item, busy, onReview, onAdded } = props;
   const [answerOpen, setAnswerOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   return (
     <li className="space-y-3 rounded-xl bg-white p-5">
@@ -137,15 +144,31 @@ function FeedbackCard(props: { item: FeedbackItem; busy: boolean; onReview: (sta
 
       <StatusLine item={item} />
 
-      {item.status === "OPEN" && (
+      {item.status === "OPEN" && adding && (
+        <AddToTestSet
+          item={item}
+          onAdded={(added, testSetName) => {
+            setAdding(false);
+            onAdded(added, testSetName);
+          }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+      {/* A helpful answer can join a test set too, so the evaluation notices if it stops being found */}
+      {item.status === "OPEN" && !adding && (
         <div className="flex flex-wrap gap-2 border-t border-line pt-3">
-          <ActionButton
-            onClick={() => onReview("MISSING")}
-            disabled={busy}
-            icon={<FileQuestion size={15} />}
-            label="Missing from the documents"
-          />
-          <ActionButton onClick={() => onReview("DISMISSED")} disabled={busy} icon={<X size={15} />} label="Dismiss" />
+          <ActionButton onClick={() => setAdding(true)} disabled={busy} icon={<ListPlus size={15} />} label="Add to test set" primary />
+          {!item.helpful && (
+            <>
+              <ActionButton
+                onClick={() => onReview("MISSING")}
+                disabled={busy}
+                icon={<FileQuestion size={15} />}
+                label="Missing from the documents"
+              />
+              <ActionButton onClick={() => onReview("DISMISSED")} disabled={busy} icon={<X size={15} />} label="Dismiss" />
+            </>
+          )}
         </div>
       )}
       {(item.status === "MISSING" || item.status === "DISMISSED") && (
@@ -163,6 +186,7 @@ function FeedbackPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const current = VIEWS.find((v) => v.view === view)!;
 
@@ -209,6 +233,14 @@ function FeedbackPage() {
     } finally {
       setBusyId(null);
     }
+  };
+
+  const added = ({ question, matches }: AddedQuestion, testSetName: string) => {
+    const pages = [...new Set(matches.map((m) => pageLabel(m) ?? `#${m.chunkIndex}`))].join(", ");
+    setNotice(
+      `Added “${question.id}” to ${testSetName}. Its quotes are in ${matches.length} ${matches.length === 1 ? "passage" : "passages"} (${pages}). The next evaluation run scores it.`
+    );
+    load();
   };
 
   const summary = list?.summary;
@@ -262,6 +294,16 @@ function FeedbackPage() {
         </div>
       )}
 
+      {notice && (
+        <div className="flex items-start gap-2 rounded-md border border-forest/20 bg-forest-light px-3 py-2 text-sm text-forest">
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice("")} aria-label="Dismiss" title="Dismiss" className="ml-auto rounded p-1 hover:bg-forest/10">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {list === null ? (
         loading && (
           <p className="flex items-center gap-2 text-sm text-muted" role="status">
@@ -273,7 +315,13 @@ function FeedbackPage() {
       ) : (
         <ol className={`space-y-3 ${loading ? "opacity-60 transition-opacity" : "transition-opacity"}`}>
           {list.items.map((item) => (
-            <FeedbackCard key={item.id} item={item} busy={busyId === item.id} onReview={(status) => review(item.id, status)} />
+            <FeedbackCard
+              key={item.id}
+              item={item}
+              busy={busyId === item.id}
+              onReview={(status) => review(item.id, status)}
+              onAdded={added}
+            />
           ))}
         </ol>
       )}
