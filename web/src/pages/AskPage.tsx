@@ -181,15 +181,24 @@ function FoundBy(props: { ranks?: SearchResult["ranks"] }) {
   );
 }
 
+// "p. 22" or "pp. 22–23", so a student can find the passage in the PDF itself
+function pageLabel(result: SearchResult) {
+  const { pageStart, pageEnd } = result;
+  if (pageStart == null || pageEnd == null) return null;
+  return pageStart === pageEnd ? `p. ${pageStart}` : `pp. ${pageStart}–${pageEnd}`;
+}
+
 function ResultCard(props: { result: SearchResult; rank: number; anchor: string }) {
   const { result } = props;
   const [open, setOpen] = useState(false);
+  const pages = pageLabel(result);
   return (
     <li id={props.anchor} className="scroll-mt-4 rounded-xl bg-white p-5">
       <div className="flex items-center gap-3 text-sm">
         <span className="tabular-nums text-muted">{props.rank}</span>
-        <span className="min-w-0 flex-1 truncate font-medium" title={result.filename}>
-          {result.filename}
+        <span className="min-w-0 flex-1 truncate" title={pages ? `${result.filename}, ${pages}` : result.filename}>
+          <span className="font-medium">{result.filename}</span>
+          {pages && <span className="ml-2 tabular-nums text-muted">{pages}</span>}
         </span>
         <FoundBy ranks={result.ranks} />
         <span className="shrink-0 rounded-md bg-forest-light px-2 py-0.5 text-xs tabular-nums text-forest" title="Cosine similarity, from 0 (unrelated) to 1 (identical)">

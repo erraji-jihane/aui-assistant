@@ -71,6 +71,9 @@ export type SearchMode = "hybrid" | "meaning" | "keywords";
 export type SearchResult = {
   chunkId: string;
   chunkIndex: number;
+  // The PDF pages the passage covers. null for a text file; missing on turns saved before pages existed
+  pageStart?: number | null;
+  pageEnd?: number | null;
   documentId: string;
   filename: string;
   content: string;
