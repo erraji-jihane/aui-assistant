@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_COMMENT_CHARS, readComment, readFeedback } from "./feedbackService";
+import { FeedbackStatus } from "@prisma/client";
+import { isReviewStatus, MAX_COMMENT_CHARS, readComment, readFeedback, reviewError } from "./feedbackService";
 
 const source = { documentId: "doc1", filename: "handbook.pdf", chunkIndex: 35, pageStart: 22, pageEnd: 23 };
 const valid = {
@@ -53,4 +54,16 @@ test("comments: empty is none, too long is refused", () => {
   assert.equal(readComment(" the bus times ").value, "the bus times");
   assert.ok(readComment("x".repeat(MAX_COMMENT_CHARS + 1)).error);
   assert.ok(readComment(5).error);
+});
+
+test("an admin sets OPEN, MISSING or DISMISSED by hand, never ADDED", () => {
+  assert.ok(isReviewStatus("OPEN") && isReviewStatus("MISSING") && isReviewStatus("DISMISSED"));
+  assert.ok(!isReviewStatus("ADDED"));
+  assert.ok(!isReviewStatus("open"));
+});
+
+test("feedback whose question joined a test set can't be reviewed again", () => {
+  assert.ok(reviewError(FeedbackStatus.ADDED));
+  assert.equal(reviewError(FeedbackStatus.OPEN), null);
+  assert.equal(reviewError(FeedbackStatus.DISMISSED), null);
 });

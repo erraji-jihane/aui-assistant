@@ -1,5 +1,16 @@
 import { Request, Response } from "express";
-import { createFeedback, listFeedback, readComment, readFeedback, updateFeedback } from "../services/feedbackService";
+import { FeedbackStatus } from "@prisma/client";
+import {
+  createFeedback,
+  isReviewStatus,
+  listFeedback,
+  readComment,
+  readFeedback,
+  REVIEW_STATUSES,
+  ReviewRefused,
+  reviewFeedback,
+  updateFeedback,
+} from "../services/feedbackService";
 
 export async function createFeedbackController(req: Request, res: Response) {
   const { value, error } = readFeedback(req.body);
@@ -26,11 +37,35 @@ export async function updateFeedbackController(req: Request<{ id: string }>, res
   return res.json(updated);
 }
 
-// ?helpful=false lists only the answers students found unhelpful
+// An admin's review: MISSING (the documents don't answer it), DISMISSED, or back to OPEN
+export async function reviewFeedbackController(req: Request<{ id: string }>, res: Response) {
+  const status = req.body?.status;
+  if (!isReviewStatus(status)) return res.status(400).json({ error: `status must be one of: ${REVIEW_STATUSES.join(", ")}` });
+  try {
+    const reviewed = await reviewFeedback(req.params.id, status);
+    if (!reviewed) return res.status(404).json({ error: "No such feedback" });
+    return res.json(reviewed);
+  } catch (err) {
+    if (err instanceof ReviewRefused) return res.status(409).json({ error: err.message });
+    throw err;
+  }
+}
+
+const STATUSES = Object.values(FeedbackStatus);
+
+// Optional filters: ?helpful=false for the unhelpful answers, ?status=OPEN for those not reviewed yet
 export async function listFeedbackController(req: Request, res: Response) {
-  const filter = req.query.helpful;
-  if (filter !== undefined && filter !== "true" && filter !== "false") {
+  const { helpful, status } = req.query;
+  if (helpful !== undefined && helpful !== "true" && helpful !== "false") {
     return res.status(400).json({ error: "helpful must be true or false" });
   }
-  return res.json(await listFeedback(filter === undefined ? undefined : filter === "true"));
+  if (status !== undefined && !STATUSES.includes(status as FeedbackStatus)) {
+    return res.status(400).json({ error: `status must be one of: ${STATUSES.join(", ")}` });
+  }
+  return res.json(
+    await listFeedback({
+      ...(helpful !== undefined && { helpful: helpful === "true" }),
+      ...(status !== undefined && { status: status as FeedbackStatus }),
+    })
+  );
 }

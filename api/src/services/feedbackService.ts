@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { FeedbackStatus, Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 
 const MAX_QUESTION_CHARS = 5000; // the same limit as a question
@@ -111,20 +111,67 @@ export async function updateFeedback(id: string, change: { helpful?: boolean; co
   }
 }
 
-// The newest feedback first, optionally only the helpful or unhelpful, with counts over all of it
-export async function listFeedback(helpful?: boolean) {
-  const [items, total, helpfulCount, withComment] = await Promise.all([
-    prisma.feedback.findMany({
-      where: helpful === undefined ? {} : { helpful },
-      orderBy: { createdAt: "desc" },
-      take: LIST_LIMIT,
-    }),
+// The review outcomes an admin sets by hand. ADDED is set only by adding the question to a test set
+export const REVIEW_STATUSES = [FeedbackStatus.OPEN, FeedbackStatus.MISSING, FeedbackStatus.DISMISSED] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+
+export function isReviewStatus(value: unknown): value is ReviewStatus {
+  return REVIEW_STATUSES.includes(value as ReviewStatus);
+}
+
+// Feedback whose question is in a test set stays ADDED: undoing that means editing the test set file
+export function reviewError(current: FeedbackStatus) {
+  return current === FeedbackStatus.ADDED ? "Its question is already in a test set" : null;
+}
+
+export class ReviewRefused extends Error {}
+
+// Returns null for an unknown id; throws ReviewRefused when the change isn't allowed
+export async function reviewFeedback(id: string, status: ReviewStatus) {
+  const current = await prisma.feedback.findUnique({ where: { id }, select: { status: true } });
+  if (!current) return null;
+  const error = reviewError(current.status);
+  if (error) throw new ReviewRefused(error);
+  return prisma.feedback.update({
+    where: { id },
+    data: { status, reviewedAt: status === FeedbackStatus.OPEN ? null : new Date() },
+    select: { id: true, status: true, reviewedAt: true },
+  });
+}
+
+// Marks feedback as answered by a question now in a test set
+export function markAdded(id: string, testSet: string, questionId: string) {
+  return prisma.feedback.update({
+    where: { id },
+    data: { status: FeedbackStatus.ADDED, testSet, questionId, reviewedAt: new Date() },
+  });
+}
+
+// "To review": unhelpful and not reviewed yet. Helpful answers need no review
+const TO_REVIEW = { helpful: false, status: FeedbackStatus.OPEN };
+
+// The newest feedback first, optionally filtered, with counts over all of it
+export async function listFeedback(filter: { helpful?: boolean; status?: FeedbackStatus } = {}) {
+  const [items, total, helpfulCount, withComment, toReview, byStatus] = await Promise.all([
+    prisma.feedback.findMany({ where: filter, orderBy: { createdAt: "desc" }, take: LIST_LIMIT }),
     prisma.feedback.count(),
     prisma.feedback.count({ where: { helpful: true } }),
     prisma.feedback.count({ where: { comment: { not: null } } }),
+    prisma.feedback.count({ where: TO_REVIEW }),
+    prisma.feedback.groupBy({ by: ["status"], _count: true }),
   ]);
+  const statusCount = (status: FeedbackStatus) => byStatus.find((s) => s.status === status)?._count ?? 0;
   return {
-    summary: { total, helpful: helpfulCount, notHelpful: total - helpfulCount, withComment },
+    summary: {
+      total,
+      helpful: helpfulCount,
+      notHelpful: total - helpfulCount,
+      withComment,
+      toReview,
+      added: statusCount(FeedbackStatus.ADDED),
+      missing: statusCount(FeedbackStatus.MISSING),
+      dismissed: statusCount(FeedbackStatus.DISMISSED),
+    },
     items: items.map((item) => ({ ...item, sources: item.sources as FeedbackSource[] })),
   };
 }
