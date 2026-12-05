@@ -6,6 +6,7 @@ import healthRouter from "./routes/health";
 import uploadRouter from "./routes/upload";
 import documentsRouter from "./routes/documents";
 import searchRouter from "./routes/search";
+import evaluationRouter from "./routes/evaluation";
 
 
 dotenv.config();
@@ -18,6 +19,7 @@ app.use("/api", healthRouter);
 app.use("/api", uploadRouter);
 app.use("/api", documentsRouter);
 app.use("/api", searchRouter);
+app.use("/api", evaluationRouter);
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
