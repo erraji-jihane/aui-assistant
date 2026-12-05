@@ -3,6 +3,8 @@ import path from "node:path";
 import { prisma } from "../lib/prisma";
 import { findRelevant, scoreRanking, summarize, type Kind, type Score, type Summary, type TestQuestion } from "./evaluationMetrics";
 import { SEARCH_MODES, searchPassages, type SearchMode } from "./searchService";
+import { findDuplicate, formatTestSet, questionId, type NewQuestion } from "./testSetFile";
+import { markAdded, reviewError } from "./feedbackService";
 
 // Test sets live in eval/ at the repository root, one JSON file each (format in eval/README.md)
 const TEST_SET_DIR = path.resolve(__dirname, "../../../eval");
@@ -54,6 +56,73 @@ async function readTestSet(id: string): Promise<TestSet | null> {
     }
   });
   return { name: data.name, description: isNonEmptyString(data.description) ? data.description : null, questions: data.questions };
+}
+
+// A question that can't be added. status is the HTTP status to answer with
+export class QuestionRefused extends Error {
+  constructor(
+    message: string,
+    readonly status: 404 | 409 | 422,
+    readonly unmatched: string[] = []
+  ) {
+    super(message);
+  }
+}
+
+// One write at a time, so two questions added at once can't overwrite each other's
+let writing: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
+  const run = writing.then(task, task);
+  writing = run.catch(() => undefined);
+  return run;
+}
+
+// Adds a question to a test set file, after checking that every quote is in a passage, so the
+// evaluation can score it. Given the feedback it came from, marks that feedback ADDED.
+// Returns null when there's no such test set
+export function addQuestion(testSetId: string, question: NewQuestion, feedbackId?: string) {
+  return oneAtATime(async () => {
+    const set = await readTestSet(testSetId);
+    if (!set) return null;
+
+    const duplicate = findDuplicate(question.question, set.questions);
+    if (duplicate) throw new QuestionRefused(`The test set already asks this, as "${duplicate.id}"`, 409);
+
+    if (feedbackId !== undefined) {
+      const feedback = await prisma.feedback.findUnique({ where: { id: feedbackId }, select: { status: true } });
+      if (!feedback) throw new QuestionRefused("No such feedback", 404);
+      const error = reviewError(feedback.status);
+      if (error) throw new QuestionRefused(error, 409);
+    }
+
+    const passages = await prisma.chunk.findMany({
+      select: { id: true, content: true, chunkIndex: true, pageStart: true, pageEnd: true, document: { select: { filename: true } } },
+    });
+    const { relevant, unmatched } = findRelevant(question.answers, passages);
+    if (unmatched.length > 0) {
+      const message = unmatched.length === 1 ? "A quote isn't in any passage" : `${unmatched.length} quotes aren't in any passage`;
+      throw new QuestionRefused(message, 422, unmatched);
+    }
+
+    // Written from the file as it is, so fields the format doesn't know about are kept
+    const added = { id: questionId(question.question, new Set(set.questions.map((q) => q.id))), ...question };
+    const file = path.join(TEST_SET_DIR, `${testSetId}.json`);
+    const raw = await fs.readFile(file, "utf8");
+    const data = JSON.parse(raw);
+    data.questions.push(added);
+    const text = formatTestSet(data);
+    // Written next to it and then renamed over it, so a crash mid-write can't leave half a file
+    await fs.writeFile(`${file}.tmp`, raw.includes("\r\n") ? text.replace(/\n/g, "\r\n") : text, "utf8");
+    await fs.rename(`${file}.tmp`, file);
+
+    if (feedbackId !== undefined) await markAdded(feedbackId, testSetId, added.id);
+
+    const matches = passages
+      .filter((p) => relevant.has(p.id))
+      .map((p) => ({ filename: p.document.filename, chunkIndex: p.chunkIndex, pageStart: p.pageStart, pageEnd: p.pageEnd }))
+      .sort((a, b) => a.filename.localeCompare(b.filename) || a.chunkIndex - b.chunkIndex);
+    return { question: added, matches };
+  });
 }
 
 export async function listTestSets() {
