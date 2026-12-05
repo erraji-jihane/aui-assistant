@@ -6,11 +6,15 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from sentence_transformers import SentenceTransformer
 
+from power import opt_out_of_power_throttling
 from search_index import EMBEDDING_DIMS, SearchIndex
 
 load_dotenv()
 
 logger = logging.getLogger("uvicorn.error")
+
+# Before the model loads. On Windows this keeps embedding and HNSW on the fast cores (see power.py)
+FAST_CORES = opt_out_of_power_throttling()
 
 # Load once at startup, not on every request (loading takes seconds)
 model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -19,6 +23,8 @@ index = SearchIndex()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if FAST_CORES:
+        logger.info("Windows power throttling turned off for this process: it stays on the fast cores")
     # Embedding still works without the database, so a failure here doesn't stop the service
     try:
         logger.info("Search index loaded with %d chunks. HNSW: %s", index.rebuild(), index.stats)
@@ -64,10 +70,32 @@ class KeywordSearchRequest(BaseModel):
     k: int = Field(default=5, ge=1, le=50)
 
 
-class KeywordSearchResponse(BaseModel):
+class KeywordResults(BaseModel):
     terms: list[str]  # the words searched for: lowercased, plurals folded, stopwords dropped
     matched: int  # how many chunks contain at least one of them
     results: list[SearchHit]  # ranked by BM25 score
+
+
+class KeywordSearchResponse(KeywordResults):
+    indexed: int
+
+
+class QueryRequest(BaseModel):
+    text: str = Field(min_length=1)
+    # What to embed when the text is longer than the model reads (the API splits it). Default: the text whole
+    parts: list[str] | None = Field(default=None, min_length=1)
+    k: int = Field(default=5, ge=1, le=50)
+    ef_search: int | None = Field(default=None, ge=1, le=1000)
+
+
+class QueryResponse(BaseModel):
+    tokens: int  # in the text, counting [CLS] and [SEP], so it compares directly to max_tokens
+    max_tokens: int
+    embeddings: list[list[float]]  # one per part
+    meaning: list[list[SearchHit]]  # HNSW results, one ranked list per part
+    compared: list[int]  # how many chunks each HNSW search compared, out of `indexed`
+    keywords: KeywordResults  # BM25 results for the whole text
+    similarity: dict[str, float]  # cosine with the closest part, for every chunk either search returned
     indexed: int
 
 
@@ -118,6 +146,23 @@ def keyword_search(request: KeywordSearchRequest):
     if index.size is None:
         raise HTTPException(status_code=503, detail="Search index is not loaded")
     return {**index.keyword_search(request.text, request.k), "indexed": index.size}
+
+
+@app.post("/query", response_model=QueryResponse)
+def query(request: QueryRequest):
+    """Everything one search needs, in one round trip: the token count, the embedding, and both searches.
+    Done as separate calls, each extra round trip cost the API 5 ms, and 15 ms after a pause."""
+    if index.size is None:
+        raise HTTPException(status_code=503, detail="Search index is not loaded")
+    tokens = len(model.tokenizer(request.text, add_special_tokens=True)["input_ids"])
+    vectors = model.encode(request.parts or [request.text], normalize_embeddings=True)
+    return {
+        "tokens": tokens,
+        "max_tokens": model.max_seq_length,
+        "embeddings": vectors.tolist(),
+        **index.query(vectors, request.text, request.k, request.ef_search),
+        "indexed": index.size,
+    }
 
 
 @app.post("/reindex", response_model=ReindexResponse)

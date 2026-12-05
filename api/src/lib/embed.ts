@@ -34,44 +34,33 @@ export async function countTokens(texts: string[]): Promise<{ counts: number[]; 
 
 export type SearchHit = { chunk_id: string; score: number };
 
-export type VectorSearch = {
-  results: SearchHit[][]; // one ranked list per vector
-  compared: number[]; // how many chunks each search compared, out of `indexed`
-  method: "hnsw" | "exact";
+export type QueryResult = {
+  tokens: number; // in the text, comparable to max_tokens
+  max_tokens: number;
+  embeddings: number[][]; // one per part
+  meaning: SearchHit[][]; // the k closest chunks for each part, from the HNSW graph
+  compared: number[]; // how many chunks each HNSW search compared, out of `indexed`
+  // The k chunks that share the most, and the rarest, words with the text (BM25), the words searched
+  // for, and how many chunks contain at least one of them
+  keywords: { terms: string[]; matched: number; results: SearchHit[] };
+  similarity: Record<string, number>; // cosine with the closest part, for every chunk either search found
   indexed: number;
 };
 
-// Finds the k closest chunks for each vector by walking the ML service's HNSW graph
-export async function searchVectors(vectors: number[][], k: number): Promise<VectorSearch> {
-  const res = await fetch(`${ML_URL}/search`, {
+// Counts the text's tokens, embeds it and runs both searches, in one call to the ML service.
+// `parts`: what to embed instead of the whole text, when it's longer than the model reads
+export async function queryIndex(text: string, k: number, parts?: string[]): Promise<QueryResult> {
+  const res = await fetch(`${ML_URL}/query`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ vectors, k }),
+    body: JSON.stringify({ text, k, parts }),
   });
 
   if (!res.ok) {
-    throw new Error(`ML service /search failed with status ${res.status}`);
+    throw new Error(`ML service /query failed with status ${res.status}`);
   }
 
-  return (await res.json()) as VectorSearch;
-}
-
-export type KeywordSearch = { terms: string[]; matched: number; results: SearchHit[]; indexed: number };
-
-// Finds the k chunks that share the most, and the rarest, words with the text (BM25). Also returns
-// the words it searched for and how many chunks contain at least one of them
-export async function searchKeywords(text: string, k: number): Promise<KeywordSearch> {
-  const res = await fetch(`${ML_URL}/keyword-search`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, k }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`ML service /keyword-search failed with status ${res.status}`);
-  }
-
-  return (await res.json()) as KeywordSearch;
+  return (await res.json()) as QueryResult;
 }
 
 // Rebuilds the in-memory search index after chunks change. Doesn't throw: the database write

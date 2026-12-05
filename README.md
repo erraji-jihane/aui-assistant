@@ -51,6 +51,7 @@ Personal project in active development, started October 2026.
     /tokenize         exact token counts from the model's own tokenizer
     /search           k closest chunks for a vector (HNSW, written from scratch; exact FAISS search on request)
     /keyword-search   k best chunks for the words of a text (BM25, written from scratch)
+    /query            everything one question needs in one call: token count, embedding, both searches
     /reindex          rebuilds the indexes (in memory) from Postgres after chunks change
 ```
 
@@ -69,15 +70,15 @@ Personal project in active development, started October 2026.
 
 ### Search pipeline
 
-Two searches run side by side, because each one finds what the other misses. Search by meaning understands that "Can I have a car on campus?" is about the driving regulations, even though the words differ. Search by keywords finds exact terms such as a course code (`FYE 1101`) or an office's phone extension, which an embedding blurs.
+Two searches run on every question, because each one finds what the other misses. Search by meaning understands that "Can I have a car on campus?" is about the driving regulations, even though the words differ. Search by keywords finds exact terms such as a course code (`FYE 1101`) or an office's phone extension, which an embedding blurs. Steps 1 to 5 happen in a single call to the ML service (`/query`).
 
 1. **Count tokens:** the text is measured with the model's own tokenizer.
-2. **Chunk only if needed:** a question fits the model, so it's embedded whole. Text past the 256-token limit is split with the same chunker as documents, because the model would otherwise ignore everything after the limit.
+2. **Chunk only if needed:** a question fits the model, so it's embedded whole. Text past the 256-token limit is split with the same chunker as documents and sent again, because the model would otherwise ignore everything after the limit.
 3. **Embed:** the same model as ingestion, because vectors from different models can't be compared.
 4. **Search by meaning:** the HNSW index walks a graph of the passages toward the ones closest to the vector, comparing it with only part of them (about 285 of 352 today; the share shrinks as documents are added). When a long text was split, a passage keeps its best score across the parts.
-5. **Search by keywords** (at the same time): the text is split into lowercase words without stopwords ("What is FYE 1101?" → `fye`, `1101`), and BM25 scores each passage by how many of those words it contains, how rare they are across passages, and how long the passage is.
+5. **Search by keywords:** the text is split into lowercase words without stopwords ("What is FYE 1101?" → `fye`, `1101`), and BM25 scores each passage by how many of those words it contains, how rare they are across passages, and how long the passage is.
 6. **Combine:** each search nominates its top k passages, and Reciprocal Rank Fusion merges them by rank, not score, because the two scores aren't on the same scale. Passages both searches chose come first, then the best of each.
-7. **Look up:** Express finds the winning chunk IDs in Postgres and adds the text and the document name.
+7. **Look up:** Express finds the winning chunk IDs in Postgres and adds the text and the document name. The similarity score shown with each passage comes from the ML service, which holds every vector in memory, so the stored embeddings aren't read.
 8. **Answer:** the passages and the question go to Claude. Each passage is sent as its own document with the Citations feature on, so the response quotes the exact text it used and points back to that passage.
 
 If the answer can't be written (no API key, or the API is unreachable), the page still shows the passages.
@@ -118,7 +119,7 @@ Two of those 3 chunks were the phone directory, where dot leaders between each o
 
 Merging deep lists let passages that both searches ranked around 30th outrank a passage one search ranked first, which is exactly the course-code or phone-number match hybrid search is for. Merging only each search's top k fixed that without losing any meaning question. The phone directory is where keywords help most: a passage listing 20 offices and their extensions gets one vector for all of them, so a question about one office matches a dedicated section better, while BM25 matches the office's exact name. (Measured after collapsing dot leaders; before it, hybrid got 17 of 19.) The set is small and written by hand, so these numbers are a sanity check. M4 will measure retrieval properly.
 
-**HNSW was validated against exact search before it replaced FAISS.** The index follows the original paper (Malkov & Yashunin), with NumPy only for the dot products: M = 16 links per node (32 on layer 0), efConstruction = 200. On the handbook it builds 3 layers of 352, 25 and 5 passages, in under a second in a standalone run and about 3.5 s inside the ML service at startup. Unit tests check it against brute force on random data: identical results when efSearch covers every node, recall@10 ≥ 0.95, a correct top-1 on 95%+ of queries, and a graph where every node can be reached. On 30 real questions against FAISS's exact search:
+**HNSW was validated against exact search before it replaced FAISS.** The index follows the original paper (Malkov & Yashunin), with NumPy only for the dot products: M = 16 links per node (32 on layer 0), efConstruction = 200. On the handbook it builds 3 layers of 352, 25 and 5 passages in under a second. Unit tests check it against brute force on random data: identical results when efSearch covers every node, recall@10 ≥ 0.95, a correct top-1 on 95%+ of queries, and a graph where every node can be reached. On 30 real questions against FAISS's exact search:
 
 | efSearch | recall@5 | top-1 correct | Passages compared (of 352) | HNSW time | Exact (FAISS) time |
 |---|---|---|---|---|---|
@@ -127,9 +128,20 @@ Merging deep lists let passages that both searches ranked around 30th outrank a 
 | **50** (default) | **1.000** | **100%** | **285** | **1.0 ms** | **0.02 ms** |
 | 100 | 1.000 | 100% | 332 | 1.0 ms | 0.02 ms |
 
-Times vary from run to run (2 to 3 times slower inside the busy ML service); the comparison counts don't.
+Times vary from run to run; the comparison counts don't.
 
 Two findings. First, at 352 passages HNSW compares most of them and is slower than FAISS's brute force, which is optimized C++ against plain Python. HNSW's cost grows roughly with the logarithm of the collection size and brute force grows linearly, so the gap reverses on large collections; the M5 benchmark will measure where. Second, the standard neighbor heuristic cut nodes off the graph when vectors were identical (44 of 260 unreachable in a test), which is what uploading the same PDF twice would do. Keeping the closest skipped candidates as links (the paper's *keepPrunedConnections*) keeps every node reachable, at the cost of 20 to 35% more comparisons.
+
+**Most of the slowness was Windows, not the code.** On a laptop with a hybrid CPU (an Intel i5-1245U: 2 performance cores and 8 efficiency cores), Windows 11 moves any process that keeps the CPU busy for a few seconds onto the efficiency cores. Embedding a document did exactly that, and the ML service stayed there: every embedding ran about 3 times slower and every small NumPy call in HNSW about 5 times slower. The ML service now opts out at startup through the documented `SetProcessInformation` API (`ml/power.py`; it does nothing on other systems). Second, a search used to make four calls to the ML service, three of them one after another. Each round trip cost about 5 ms, and after a pause between questions each one waited for the CPU to wake up again. Now one call (`/query`) does it all. That call also returns each passage's similarity score, so the API no longer reads the stored embeddings, which had been 6 of the 8 ms of its database lookup.
+
+| Measured on the laptop above | Before | Fast cores | Fast cores and one call (current) |
+|---|---|---|---|
+| A search, questions back to back | 106 ms | 41 ms | **24 ms** |
+| A search, questions 7 s apart | not measured | 91 to 182 ms | **29 to 50 ms** |
+| Embedding the student handbook (352 chunks) | 26.2 s | **10.2 s** | |
+| Rebuilding the search indexes | 4.0 s | **0.9 s** | |
+
+These didn't help: changing PyTorch's thread count (its default of 10 was fastest), the embedding batch size (no consistent difference; the same run took 9 to 19 s as the laptop heated up), and calling `127.0.0.1` instead of `localhost` (3 ms). The 19 labelled questions give the same results as before.
 
 **Follow-ups are rewritten before they're searched, because on their own they find the wrong passages.** In a conversation about cars on campus, the follow-up "And what about freshmen?" searched as written returns course-level and attendance passages (top score 0.52). Rewritten as "What are the rules for having a car on campus as a freshman?", it returns the driving and parking regulations (top score 0.65).
 
@@ -183,7 +195,7 @@ Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. `
 | `POST` | `/api/documents/:id/reprocess` | Re-chunk and re-embed a document from its stored text |
 | `DELETE` | `/api/documents/:id` | Delete a document and, by cascade, its chunks |
 
-ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, and `POST /reindex` rebuilds the indexes. Interactive docs are at http://localhost:8000/docs.
+ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, `POST /query` takes `{ "text": "...", "k": 5 }` (optional `parts` to embed instead of the whole text, and `ef_search`) and returns the token count, embeddings, both searches' results and each found passage's similarity, and `POST /reindex` rebuilds the indexes. Interactive docs are at http://localhost:8000/docs.
 
 ## Project structure
 

@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+from typing import NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import faiss
@@ -20,6 +21,14 @@ def postgres_dsn(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(query)))
 
 
+class _Built(NamedTuple):
+    hnsw: HNSW
+    exact: faiss.IndexFlatIP
+    keywords: KeywordIndex
+    ids: list[str]  # chunk id at each position
+    vectors: np.ndarray  # one normalized embedding per position (the same array HNSW reads)
+
+
 class SearchIndex:
     """Every embedded chunk, searchable three ways, held in memory:
     - by meaning with our own HNSW graph (what /search uses),
@@ -28,8 +37,8 @@ class SearchIndex:
     All three are built from the same rows, so they always cover the same chunks."""
 
     def __init__(self):
-        # (hnsw, exact index, keyword index, chunk ids): replaced as one, so a search never sees a mix
-        self._state = None
+        # Replaced as one, so a search never sees a mix of two builds
+        self._state: _Built | None = None
         self.stats = None  # how the last HNSW build came out
         self._rebuild_lock = threading.Lock()
 
@@ -53,17 +62,17 @@ class SearchIndex:
             exact.add(vectors)
             keywords = KeywordIndex([content for *_, content in rows])
 
-            self._state = (hnsw, exact, keywords, [chunk_id for chunk_id, *_ in rows])
+            self._state = _Built(hnsw, exact, keywords, [chunk_id for chunk_id, *_ in rows], vectors)
             self.stats = {**hnsw.stats(), "build_seconds": build_seconds}
             return len(rows)
 
     @property
     def size(self) -> int | None:
-        return None if self._state is None else len(self._state[3])
+        return None if self._state is None else len(self._state.ids)
 
     def search(self, vectors: list[list[float]], k: int, ef_search: int | None = None, exact: bool = False):
         """The k closest chunks for each vector, and how many chunks each search compared."""
-        hnsw, exact_index, _, ids = self._state
+        hnsw, exact_index, _, ids, _ = self._state
         if not ids:
             return [[] for _ in vectors], [0 for _ in vectors]
 
@@ -82,10 +91,39 @@ class SearchIndex:
         return hits, compared
 
     def keyword_search(self, text: str, k: int) -> dict:
-        _, _, keywords, ids = self._state
+        _, _, keywords, ids, _ = self._state
         terms, matched, hits = keywords.search(text, k)
         return {
             "terms": terms,
             "matched": matched,
             "results": [{"chunk_id": ids[p], "score": score} for p, score in hits],
+        }
+
+    def query(self, vectors: np.ndarray, text: str, k: int, ef_search: int | None = None) -> dict:
+        """Both searches for one question: by meaning (HNSW) with each vector, and by keywords with the text.
+
+        Also returns the cosine similarity of every chunk either search found with the closest vector, so a
+        chunk found only by keywords has one too, without the caller fetching stored embeddings.
+        """
+        hnsw, _, keywords, ids, stored = self._state
+        meaning, compared, found = [], [], set()
+        for vector in vectors:
+            nodes, sims, count = hnsw.search(vector, k, ef=ef_search)
+            meaning.append([{"chunk_id": ids[n], "score": s} for n, s in zip(nodes, sims)])
+            compared.append(count)
+            found.update(nodes)
+
+        terms, matched, keyword_hits = keywords.search(text, k)
+        found.update(p for p, _ in keyword_hits)
+        positions = sorted(found)
+        best = (stored[positions] @ np.asarray(vectors, dtype=np.float32).T).max(axis=1) if positions else []
+        return {
+            "meaning": meaning,
+            "compared": compared,
+            "keywords": {
+                "terms": terms,
+                "matched": matched,
+                "results": [{"chunk_id": ids[p], "score": score} for p, score in keyword_hits],
+            },
+            "similarity": {ids[p]: float(sim) for p, sim in zip(positions, best)},
         }

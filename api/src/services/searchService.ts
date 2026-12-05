@@ -1,5 +1,5 @@
 import { prisma } from "../lib/prisma";
-import { countTokens, embedTexts, searchKeywords, searchVectors } from "../lib/embed";
+import { queryIndex } from "../lib/embed";
 import { chunkText } from "./documentService";
 
 // hybrid: both searches, merged. meaning or keywords: one search's ranking alone, to compare them
@@ -16,31 +16,40 @@ const CANDIDATES = 50;
 // Reciprocal Rank Fusion's usual constant
 const RRF_K = 60;
 
-// By meaning: embed the text and find the chunks whose vectors are closest, with the HNSW index
-async function searchByMeaning(query: string) {
-  // A question is embedded whole. Only text past the model's limit is chunked, because the
-  // model would silently ignore the rest of it
-  const { counts, maxTokens } = await countTokens([query]);
-  const tokens = counts[0];
-  const chunked = tokens > maxTokens;
+// Both searches in one call to the ML service: by meaning (embed the text, find the closest vectors in
+// the HNSW index) and by keywords (BM25). Separate calls to count tokens, embed and search, one after
+// another, each cost a round trip, and after a pause each one waited for the CPU to wake up again
+async function runSearches(query: string) {
+  // A question is embedded whole. Only one past the model's limit is chunked and sent again, because
+  // the model would silently ignore the rest of it
+  let result = await queryIndex(query, CANDIDATES);
+  const chunked = result.tokens > result.max_tokens;
   const parts = chunked ? chunkText(query) : [query];
-
-  const vectors = await embedTexts(parts);
-  const { results, indexed, compared } = await searchVectors(vectors, CANDIDATES);
+  if (chunked) result = await queryIndex(query, CANDIDATES, parts);
 
   // A chunk can match several parts: keep its best score
   const bestScores = new Map<string, number>();
-  for (const { chunk_id, score } of results.flat()) {
+  for (const { chunk_id, score } of result.meaning.flat()) {
     bestScores.set(chunk_id, Math.max(bestScores.get(chunk_id) ?? -1, score));
   }
-  const ranking = [...bestScores]
+  const meaningRanking = [...bestScores]
     .sort((a, b) => b[1] - a[1])
     .slice(0, CANDIDATES)
     .map(([id]) => id);
 
-  // Chunks compared, summed over the parts. HNSW compares fewer than `indexed` per part
-  const totalCompared = compared.reduce((sum, count) => sum + count, 0);
-  return { tokens, maxTokens, chunked, parts: parts.length, vectors, indexed, compared: totalCompared, ranking };
+  return {
+    tokens: result.tokens,
+    maxTokens: result.max_tokens,
+    chunked,
+    parts: parts.length,
+    vectors: result.embeddings,
+    indexed: result.indexed,
+    // Chunks compared, summed over the parts. HNSW compares fewer than `indexed` per part
+    compared: result.compared.reduce((sum, count) => sum + count, 0),
+    meaningRanking,
+    keywords: result.keywords,
+    similarity: result.similarity,
+  };
 }
 
 // Reciprocal Rank Fusion: each search nominates its top k, each nomination is worth 1 / (RRF_K + rank),
@@ -57,12 +66,6 @@ function fuse(k: number, ...rankings: string[][]) {
   return [...fused].sort((a, b) => b[1] - a[1]).map(([id]) => id);
 }
 
-function dot(a: number[], b: number[]) {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
-}
-
 // Position in a ranking, from 1, or null when the search didn't return the chunk
 function rankIn(ranking: string[], id: string) {
   const i = ranking.indexOf(id);
@@ -72,38 +75,34 @@ function rankIn(ranking: string[], id: string) {
 export async function searchPassages(query: string, k: number, mode: SearchMode = "hybrid") {
   const startedAt = Date.now();
 
-  // The keyword search needs no vector, so it runs while the text is being embedded
-  const [meaning, keywords] = await Promise.all([searchByMeaning(query), searchKeywords(query, CANDIDATES)]);
+  const search = await runSearches(query);
+  const { meaningRanking, keywords } = search;
   const keywordRanking = keywords.results.map((hit) => hit.chunk_id);
   const keywordScores = new Map(keywords.results.map((hit) => [hit.chunk_id, hit.score]));
 
   const order =
-    mode === "meaning" ? meaning.ranking : mode === "keywords" ? keywordRanking : fuse(k, meaning.ranking, keywordRanking);
+    mode === "meaning" ? meaningRanking : mode === "keywords" ? keywordRanking : fuse(k, meaningRanking, keywordRanking);
   const top = order.slice(0, k);
 
+  // No embeddings: the ML service already sent each chunk's similarity, and reading 384 numbers per
+  // chunk was most of this query's time
   const chunks = await prisma.chunk.findMany({
     where: { id: { in: top } },
-    select: {
-      id: true,
-      chunkIndex: true,
-      content: true,
-      embedding: true,
-      document: { select: { id: true, filename: true } },
-    },
+    select: { id: true, chunkIndex: true, content: true, document: { select: { id: true, filename: true } } },
   });
   const chunksById = new Map(chunks.map((c) => [c.id, c]));
 
   return {
     processing: {
       mode,
-      tokens: meaning.tokens,
-      maxTokens: meaning.maxTokens,
-      chunked: meaning.chunked,
-      parts: meaning.parts,
-      dims: meaning.vectors[0].length,
-      embedding: meaning.vectors[0],
-      indexed: meaning.indexed,
-      compared: meaning.compared,
+      tokens: search.tokens,
+      maxTokens: search.maxTokens,
+      chunked: search.chunked,
+      parts: search.parts,
+      dims: search.vectors[0].length,
+      embedding: search.vectors[0],
+      indexed: search.indexed,
+      compared: search.compared,
       keywordTerms: keywords.terms,
       keywordMatches: keywords.matched,
       tookMs: Date.now() - startedAt,
@@ -119,11 +118,11 @@ export async function searchPassages(query: string, k: number, mode: SearchMode 
           documentId: chunk.document.id,
           filename: chunk.document.filename,
           content: chunk.content,
-          // Cosine similarity with the searched text (its closest part), computed from the stored
-          // vector so a chunk found only by keywords has one too
-          score: Math.max(...meaning.vectors.map((vector) => dot(vector, chunk.embedding))),
+          // Cosine similarity with the searched text (its closest part). A chunk found only by
+          // keywords has one too
+          score: search.similarity[id],
           keywordScore: keywordScores.get(id) ?? null,
-          ranks: { meaning: rankIn(meaning.ranking, id), keywords: rankIn(keywordRanking, id) },
+          ranks: { meaning: rankIn(meaningRanking, id), keywords: rankIn(keywordRanking, id) },
         },
       ];
     }),
