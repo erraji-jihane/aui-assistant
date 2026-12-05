@@ -21,12 +21,12 @@ Personal project in active development, started October 2026.
 | | Document inspector (chunk, token and embedding diagnostics) | Done |
 | M2 | Retrieval with FAISS + student chat UI | Done (hybrid search, answers cite their sources, follow-up questions work) |
 | M3 | HNSW from scratch replaces FAISS | Done (validated against exact search) |
-| M4 | Evaluation view (recall@k, MRR) | Planned |
+| M4 | Evaluation view (recall@k, MRR) | Done (32 labelled questions, the three searches compared) |
 | M5 | HNSW vs FAISS benchmark | Planned |
 | M6 | Configuration study with Benjamini–Hochberg correction | Planned |
 | M7 | Public deployment | To do (database ready) |
 
-**Not built yet:** the evaluation view, the HNSW vs FAISS benchmark, and deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. Retrieval quality has only been spot-checked on 19 hand-labelled questions (see the engineering notes).
+**Not built yet:** the HNSW vs FAISS benchmark, the configuration study, and deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. The evaluation page measures retrieval on a test set of 32 questions with known answers (see the engineering notes).
 
 **Deployment plan (to do):**
 - [x] PostgreSQL on Neon, migrations applied
@@ -117,7 +117,7 @@ Two of those 3 chunks were the phone directory, where dot leaders between each o
 | Hybrid, merging each search's top 50 (the usual setting) | 5 of 10 | 9 of 9 | 14 of 19 | 0.61 |
 | **Hybrid, merging each search's top 5** (current) | **9 of 10** | **9 of 9** | **18 of 19** | **0.70** |
 
-Merging deep lists let passages that both searches ranked around 30th outrank a passage one search ranked first, which is exactly the course-code or phone-number match hybrid search is for. Merging only each search's top k fixed that without losing any meaning question. The phone directory is where keywords help most: a passage listing 20 offices and their extensions gets one vector for all of them, so a question about one office matches a dedicated section better, while BM25 matches the office's exact name. (Measured after collapsing dot leaders; before it, hybrid got 17 of 19.) The set is small and written by hand, so these numbers are a sanity check. M4 will measure retrieval properly.
+Merging deep lists let passages that both searches ranked around 30th outrank a passage one search ranked first, which is exactly the course-code or phone-number match hybrid search is for. Merging only each search's top k fixed that without losing any meaning question. The phone directory is where keywords help most: a passage listing 20 offices and their extensions gets one vector for all of them, so a question about one office matches a dedicated section better, while BM25 matches the office's exact name. (Measured after collapsing dot leaders; before it, hybrid got 17 of 19.) The set is small and written by hand, so these numbers are a sanity check. The evaluation below grew it to 32 questions.
 
 **HNSW was validated against exact search before it replaced FAISS.** The index follows the original paper (Malkov & Yashunin), with NumPy only for the dot products: M = 16 links per node (32 on layer 0), efConstruction = 200. On the handbook it builds 3 layers of 352, 25 and 5 passages in under a second. Unit tests check it against brute force on random data: identical results when efSearch covers every node, recall@10 ≥ 0.95, a correct top-1 on 95%+ of queries, and a graph where every node can be reached. On 30 real questions against FAISS's exact search:
 
@@ -143,6 +143,21 @@ Two findings. First, at 352 passages HNSW compares most of them and is slower th
 
 These didn't help: changing PyTorch's thread count (its default of 10 was fastest), the embedding batch size (no consistent difference; the same run took 9 to 19 s as the laptop heated up), and calling `127.0.0.1` instead of `localhost` (3 ms). The 19 labelled questions give the same results as before.
 
+**Retrieval is measured on 32 questions with known answers (M4).** The test set (`eval/student-handbook.json`) has 15 exact lookups (phone extensions, course codes, fees) and 17 questions worded differently from the handbook. Each question is labelled with short quotes from every passage that answers it, not with chunk IDs, so the labels survive re-chunking (format in [eval/README.md](eval/README.md)). The evaluation page runs every question through the same search the Ask page uses and scores the top 5:
+
+| Search | Exact lookups | Meaning questions | Answered in top 5 | Recall@5 | MRR@5 |
+|---|---|---|---|---|---|
+| Meaning only | 9 of 15 | 17 of 17 | 26 of 32 | 0.76 | 0.68 |
+| Keywords only | 11 of 15 | 10 of 17 | 21 of 32 | 0.57 | 0.53 |
+| **Hybrid** (current) | **12 of 15** | **17 of 17** | **29 of 32** | **0.83** | **0.67** |
+
+Recall@5 is the share of the passages that answer which made the top 5, averaged over questions. MRR is 1 divided by the rank of the first one (1, ½, ⅓…, or 0 when none is in the top 5), averaged. Hybrid finds an answer for more questions but sometimes ranks it a little lower than meaning search alone, so its MRR is about the same. With 10 results per question it answers 31 of 32, with 20 all of them.
+
+The three questions hybrid misses at 5 results:
+- *Phone number of the Language Center:* the phone directory is split across two passages, and every search returns the first half; the extension is in the second.
+- *How much is the registration fee?:* keyword search ranks the answer 3rd, but in the merge it ties with the passage meaning search ranked 3rd, loses the tie and comes 6th. A question for the configuration study (M6).
+- *What GPA do I need to join the honors program?:* every search returns the passage on keeping a 3.5 GPA once in the program. It has the right number, but the label counts only the passage on who can apply.
+
 **Follow-ups are rewritten before they're searched, because on their own they find the wrong passages.** In a conversation about cars on campus, the follow-up "And what about freshmen?" searched as written returns course-level and attendance passages (top score 0.52). Rewritten as "What are the rules for having a car on campus as a freshman?", it returns the driving and parking regulations (top score 0.65).
 
 ## Run it locally
@@ -157,6 +172,7 @@ npm install
 cp .env.example .env        # then set DATABASE_URL and ANTHROPIC_API_KEY
 npx prisma migrate dev      # creates the tables
 npm run dev
+npm test                    # optional: unit tests for the evaluation metrics
 ```
 
 **2. ML service** (port 8000). The first start downloads the embedding model (about 90 MB).
@@ -179,7 +195,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. `GET http://localhost:4000/api/health` reports whether the API and the ML service are both up.
+Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. With the student handbook uploaded, the Evaluation page runs the 32-question test set. `GET http://localhost:4000/api/health` reports whether the API and the ML service are both up.
 
 ## API
 
@@ -194,6 +210,8 @@ Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. `
 | `GET` | `/api/documents/:id/inspect` | Full diagnostics: chunks, exact token counts, overlap, embeddings, similarity |
 | `POST` | `/api/documents/:id/reprocess` | Re-chunk and re-embed a document from its stored text |
 | `DELETE` | `/api/documents/:id` | Delete a document and, by cascade, its chunks |
+| `GET` | `/api/evaluation/test-sets` | List the test sets in `eval/` |
+| `POST` | `/api/evaluation/run` | Run a test set through every search mode and score it: recall@k and MRR for each question and overall (JSON: `testSet`, the file name without `.json`, optional `k`, default 5) |
 
 ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, `POST /query` takes `{ "text": "...", "k": 5 }` (optional `parts` to embed instead of the whole text, and `ef_search`) and returns the token count, embeddings, both searches' results and each found passage's similarity, and `POST /reindex` rebuilds the indexes. Interactive docs are at http://localhost:8000/docs.
 
@@ -203,6 +221,7 @@ ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST 
 api/    Express + Prisma API (routes → controllers → services)
 ml/     FastAPI embedding and search service
 web/    React + Vite + Tailwind frontend
+eval/   Test sets: questions with the passages that answer them
 docs/   Product requirements (PRD.md)
 ```
 
