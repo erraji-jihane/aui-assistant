@@ -193,6 +193,57 @@ export type EvaluationRun = {
   createdAt: string;
 };
 
+// One way of searching at one setting, measured over every query
+export type BenchmarkPoint = {
+  recall: number; // share of the true k nearest passages found, averaged over the queries
+  top1: number; // share of queries whose first result is the true nearest
+  compared: number; // vectors compared per query, on average
+  median_us: number; // query time in microseconds, median over the queries
+  mean_us: number;
+};
+
+// POST /api/benchmark: our HNSW against FAISS on the knowledge base, at each efSearch
+export type BenchmarkResult = {
+  testSet: { id: string; name: string };
+  vectors: number;
+  queries: number;
+  dims: number;
+  k: number;
+  m: number;
+  ef_construction: number;
+  threads: number;
+  rounds: number;
+  build: { faiss_hnsw_seconds: number };
+  ours: (BenchmarkPoint & { ef: number })[];
+  faiss_hnsw: (BenchmarkPoint & { ef: number })[];
+  exact: BenchmarkPoint;
+  ranAt: string;
+  tookMs: number;
+};
+
+// GET /api/benchmark/scaling: the same comparison on growing synthetic collections, measured offline
+export type ScalingResult = {
+  measured_at: string;
+  commit: string | null;
+  machine: { cpu: string; fast_cores: boolean };
+  data: string;
+  k: number;
+  ef: number;
+  m: number;
+  ef_construction: number;
+  threads: number;
+  rounds: number;
+  crossover: number | null; // the smallest size where our HNSW beat exact search, or null
+  rows: {
+    vectors: number;
+    build: { ours_seconds: number; faiss_hnsw_seconds: number };
+    ours: BenchmarkPoint;
+    faiss_hnsw: BenchmarkPoint;
+    exact: BenchmarkPoint;
+  }[];
+  took_seconds: number;
+};
+
 // GET /api/feedback
 export type FeedbackStatus = "OPEN" | "ADDED" | "MISSING" | "DISMISSED";
 
