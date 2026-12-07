@@ -6,7 +6,16 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 export type Shape = "circle" | "square" | "diamond";
 export type XYPoint = { x: number; y: number; value: string; details: string[] };
-export type XYSeries = { id: string; label: string; color: string; shape: Shape; points: XYPoint[] };
+export type XYSeries = {
+  id: string;
+  label: string;
+  color: string;
+  shape: Shape;
+  points: XYPoint[];
+  line?: boolean; // join the points (default true)
+  markers?: boolean; // draw a marker on each point (default true); a line without them is a reference line
+  endLabel?: boolean; // name the series at its last point (default true); off where labels would collide
+};
 export type Axis = { label: string; log?: boolean; min?: number; max?: number; format: (v: number) => string };
 
 const MARGIN = { top: 28, right: 20, bottom: 44, left: 56 };
@@ -77,11 +86,11 @@ function Marker(props: { shape: Shape; x: number; y: number; color: string; size
   return <circle cx={x} cy={y} r={s / 2} fill={color} {...ring} />;
 }
 
-export function LegendKey(props: { shape: Shape; color: string; line?: boolean }) {
+export function LegendKey(props: { shape: Shape; color: string; line?: boolean; marker?: boolean }) {
   return (
     <svg width={22} height={12} aria-hidden="true" className="shrink-0">
       {props.line !== false && <line x1={1} x2={21} y1={6} y2={6} stroke={props.color} strokeWidth={2} strokeLinecap="round" />}
-      <Marker shape={props.shape} x={11} y={6} color={props.color} size={8} />
+      {props.marker !== false && <Marker shape={props.shape} x={11} y={6} color={props.color} size={8} />}
     </svg>
   );
 }
@@ -108,12 +117,13 @@ function XYChart(props: {
 
   const nearest = (px: number, py: number) => {
     let best: { s: number; p: number; d: number } | null = null;
-    props.series.forEach((s, si) =>
+    props.series.forEach((s, si) => {
+      if (s.markers === false) return; // reference lines aren't data to inspect
       s.points.forEach((p, pi) => {
         const d = Math.hypot(sx(p.x) - px, sy(p.y) - py);
         if (d <= HIT_RADIUS && (!best || d < best.d)) best = { s: si, p: pi, d };
-      })
-    );
+      });
+    });
     return best as { s: number; p: number } | null;
   };
 
@@ -124,7 +134,7 @@ function XYChart(props: {
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
         {props.series.map((s) => (
           <span key={s.id} className="inline-flex items-center gap-1.5">
-            <LegendKey shape={s.shape} color={s.color} line={s.points.length > 1} />
+            <LegendKey shape={s.shape} color={s.color} line={s.line !== false && s.points.length > 1} marker={s.markers !== false} />
             {s.label}
           </span>
         ))}
@@ -193,7 +203,7 @@ function XYChart(props: {
 
             {props.series.map((s) => (
               <g key={s.id}>
-                {s.points.length > 1 && (
+                {s.line !== false && s.points.length > 1 && (
                   <polyline
                     points={s.points.map((p) => `${sx(p.x)},${sy(p.y)}`).join(" ")}
                     fill="none"
@@ -203,16 +213,15 @@ function XYChart(props: {
                     strokeLinecap="round"
                   />
                 )}
-                {s.points.map((p, i) => (
-                  <Marker key={i} shape={s.shape} x={sx(p.x)} y={sy(p.y)} color={s.color} />
-                ))}
+                {s.markers !== false &&
+                  s.points.map((p, i) => <Marker key={i} shape={s.shape} x={sx(p.x)} y={sy(p.y)} color={s.color} />)}
               </g>
             ))}
 
             {/* Direct labels at each series' last point, in text ink beside the colored mark */}
             {props.series.map((s) => {
               const last = s.points[s.points.length - 1];
-              if (!last) return null;
+              if (!last || s.endLabel === false) return null;
               const x = sx(last.x);
               const nearRight = x > plotRight - 120;
               return (
@@ -237,7 +246,7 @@ function XYChart(props: {
 
             {/* Keyboard: every point can be focused, and shows the same tooltip as on hover */}
             {props.series.map((s, si) =>
-              s.points.map((p, pi) => (
+              (s.markers === false ? [] : s.points).map((p, pi) => (
                 <circle
                   key={`focus-${s.id}-${pi}`}
                   cx={sx(p.x)}
