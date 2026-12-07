@@ -96,6 +96,34 @@ export async function benchmarkIndex(queries: string[], k: number): Promise<Benc
   return (await res.json()) as BenchmarkResult;
 }
 
+export type StudySearchResult = {
+  chunks: number;
+  over_limit: number; // chunks longer than the model reads
+  max_tokens: number;
+  cached: number; // chunks whose vector was already cached from an earlier study
+  embed_seconds: number;
+  build_seconds: number;
+  // For each (efSearch, k): each query's k closest chunks, as positions in the chunks sent
+  meaning: { ef: number; k: number; results: number[][] }[];
+  keywords: number[][]; // each query's best chunks by BM25, as deep as the largest k
+};
+
+// The configuration study's searches over one chunking of the documents. The ML service builds its own
+// embeddings and indexes for these chunks; the live index isn't touched
+export async function studySearch(chunks: string[], queries: string[], kValues: number[], efValues: number[]): Promise<StudySearchResult> {
+  const res = await fetch(`${ML_URL}/study/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chunks, queries, k_values: kValues, ef_values: efValues }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`ML service /study/search failed with status ${res.status}`);
+  }
+
+  return (await res.json()) as StudySearchResult;
+}
+
 // Rebuilds the in-memory search index after chunks change. Doesn't throw: the database write
 // already succeeded, and the index catches up on the next rebuild or ML restart
 export async function refreshIndex() {
