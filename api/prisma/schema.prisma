@@ -85,3 +85,26 @@ model EvaluationRun {
 
   @@index([testSet, createdAt])
 }
+
+// One run of the configuration study: retrieval scored on a grid of settings (chunk size, overlap, top-k,
+// efSearch), each compared with the current settings by a paired test, then corrected for testing many at once
+model ConfigStudy {
+  id         String      @id @default(cuid())
+  testSet    String      // the test set's id: its file name without .json
+  status     StudyStatus @default(RUNNING)
+  grid       Json        // the values tried: { chunkSizes, overlaps, ks, efSearches }
+  progress   Json        // { done, total, current }: chunkings searched so far, out of how many
+  results    Json?       // when DONE: every configuration's scores and tests
+  error      String?     // when FAILED: why
+  createdAt  DateTime    @default(now())
+  finishedAt DateTime?
+
+  @@index([createdAt])
+}
+
+// Where a configuration study is. It runs in the background: the page checks back until it's DONE or FAILED
+enum StudyStatus {
+  RUNNING
+  DONE
+  FAILED
+}
