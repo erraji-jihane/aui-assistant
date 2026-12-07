@@ -5,6 +5,7 @@ import InspectorPage from "./pages/InspectorPage";
 import AskPage from "./pages/AskPage";
 import EvaluationPage from "./pages/EvaluationPage";
 import BenchmarkPage from "./pages/BenchmarkPage";
+import StudyPage from "./pages/StudyPage";
 import FeedbackPage from "./pages/FeedbackPage";
 import EvaluationTabs from "./components/EvaluationTabs";
 import { EVALUATION_TABS, type EvaluationTab } from "./lib/evaluationTabs";
@@ -26,7 +27,7 @@ function EvaluationView(props: { tab: EvaluationTab }) {
   return (
     <>
       <EvaluationTabs current={props.tab} />
-      {props.tab === "#/evaluation/benchmark" ? <BenchmarkPage /> : <EvaluationPage />}
+      {props.tab === "#/evaluation/benchmark" ? <BenchmarkPage /> : props.tab === "#/evaluation/study" ? <StudyPage /> : <EvaluationPage />}
     </>
   );
 }
