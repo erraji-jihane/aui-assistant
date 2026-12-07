@@ -244,6 +244,57 @@ export type ScalingResult = {
   took_seconds: number;
 };
 
+// The configuration study: retrieval scored on every combination of these settings
+export type StudyGrid = { chunkSizes: number[]; overlaps: number[]; ks: number[]; efSearches: number[] };
+export type StudyMetric = "mrr" | "recall";
+
+export type StudyTest = {
+  difference: number; // this configuration's mean minus today's
+  p: number; // paired permutation test against today's settings
+  q: number; // p adjusted for testing every configuration (Benjamini–Hochberg)
+  differing: number; // questions scored differently from today's settings
+  exact: boolean;
+};
+
+export type StudyConfig = {
+  chunkSize: number;
+  overlap: number;
+  k: number;
+  ef: number;
+  passages: number;
+  overLimit: number; // passages longer than the model reads
+  baseline: boolean; // today's settings
+  answered: number;
+  mrr: number;
+  recall: number;
+  unlabelled: number; // questions whose quotes this chunking splits across passages
+  perQuestion: { rr: number[]; recall: number[] };
+  tests: Record<StudyMetric, StudyTest> | null; // null for today's settings
+};
+
+export type StudyResults = {
+  baseline: { chunkSize: number; overlap: number; k: number; ef: number };
+  alpha: number;
+  questions: { id: string; kind: "exact" | "meaning" }[];
+  skipped: number;
+  chunkings: { chunkSize: number; overlap: number; passages: number; overLimit: number; cached: number; embedSeconds: number }[];
+  configs: StudyConfig[];
+  tookMs: number;
+};
+
+// GET /api/study/:id. GET /api/study lists them without results
+export type Study = {
+  id: string;
+  testSet: string;
+  status: "RUNNING" | "DONE" | "FAILED";
+  grid: StudyGrid;
+  progress: { done: number; total: number; current: string | null };
+  results: StudyResults | null;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
 // GET /api/feedback
 export type FeedbackStatus = "OPEN" | "ADDED" | "MISSING" | "DISMISSED";
 
