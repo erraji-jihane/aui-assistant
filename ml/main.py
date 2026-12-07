@@ -4,8 +4,8 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
-from sentence_transformers import SentenceTransformer
 
+from embedder import Embedder
 from power import opt_out_of_power_throttling
 from search_index import EMBEDDING_DIMS, SearchIndex
 
@@ -17,7 +17,7 @@ logger = logging.getLogger("uvicorn.error")
 FAST_CORES = opt_out_of_power_throttling()
 
 # Load once at startup, not on every request (loading takes seconds)
-model = SentenceTransformer("all-MiniLM-L6-v2")
+embedder = Embedder()
 index = SearchIndex()
 
 
@@ -116,14 +116,12 @@ class TokenizeResponse(BaseModel):
 @app.post("/tokenize", response_model=TokenizeResponse)
 def tokenize(request: EmbedRequest):
     # Counts include the [CLS] and [SEP] tokens the model adds, so they compare directly to max_tokens
-    ids = model.tokenizer(request.texts, add_special_tokens=True)["input_ids"]
-    return {"counts": [len(x) for x in ids], "max_tokens": model.max_seq_length}
+    return {"counts": embedder.count_tokens(request.texts), "max_tokens": embedder.max_tokens}
 
 
 @app.post("/embed", response_model=EmbedResponse)
 def embed(request: EmbedRequest):
-    vectors = model.encode(request.texts, normalize_embeddings=True)
-    return {"embeddings": vectors.tolist()}
+    return {"embeddings": embedder.embed(request.texts).tolist()}
 
 
 @app.post("/search", response_model=SearchResponse)
@@ -154,11 +152,11 @@ def query(request: QueryRequest):
     Done as separate calls, each extra round trip cost the API 5 ms, and 15 ms after a pause."""
     if index.size is None:
         raise HTTPException(status_code=503, detail="Search index is not loaded")
-    tokens = len(model.tokenizer(request.text, add_special_tokens=True)["input_ids"])
-    vectors = model.encode(request.parts or [request.text], normalize_embeddings=True)
+    tokens = embedder.count_tokens([request.text])[0]
+    vectors = embedder.embed(request.parts or [request.text])
     return {
         "tokens": tokens,
-        "max_tokens": model.max_seq_length,
+        "max_tokens": embedder.max_tokens,
         "embeddings": vectors.tolist(),
         **index.query(vectors, request.text, request.k, request.ef_search),
         "indexed": index.size,
