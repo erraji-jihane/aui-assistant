@@ -54,35 +54,37 @@ def exact_neighbors(vectors: np.ndarray, queries: np.ndarray, k: int) -> list[li
     return [[int(i) for i in np.argsort(-row, kind="stable")[:k]] for row in sims]
 
 
-def _median_us(run, rounds: int) -> float:
-    samples = []
-    for _ in range(rounds):
-        started = time.perf_counter_ns()
-        run()
-        samples.append(time.perf_counter_ns() - started)
-    return statistics.median(samples) / 1000
-
-
-def _measure(search, count, queries: np.ndarray, truth: list[list[int]], rounds: int) -> dict:
-    """search(query) -> the ids found, closest first, and nothing else, so it's what gets timed.
-    count(query) -> how many vectors that search compared the query with."""
-    for query in queries:  # warm up: the first calls pay for caches and lazy setup
-        search(query)
-
-    recalls, top1, compared, times = [], [], [], []
+def _accuracy(search, count, queries: np.ndarray, truth: list[list[int]]) -> dict:
+    """search(query) -> the ids found, closest first. count(query) -> how many vectors that search compared."""
+    recalls, top1, compared = [], [], []
     for query, true_ids in zip(queries, truth):
         found = list(search(query))
         recalls.append(len(set(found) & set(true_ids)) / len(true_ids))
         top1.append(bool(found) and found[0] == true_ids[0])
         compared.append(count(query))
-        times.append(_median_us(lambda: search(query), rounds))
     return {
         "recall": round(float(np.mean(recalls)), 4),
         "top1": round(float(np.mean(top1)), 4),
         "compared": round(float(np.mean(compared)), 1),
-        "median_us": round(statistics.median(times), 1),
-        "mean_us": round(float(np.mean(times)), 1),
     }
+
+
+def _time_interleaved(searches: list, queries: np.ndarray, rounds: int) -> list[dict]:
+    """Each search's query time: every query timed `rounds` times and its median kept.
+
+    The rounds go through every search in turn rather than finishing one search before the next, so a change in
+    CPU speed during the run (the clock rising, heat, another program) is shared by every setting instead of
+    landing on one of them.
+    """
+    samples = [[[] for _ in queries] for _ in searches]
+    for _ in range(rounds):
+        for s, search in enumerate(searches):
+            for q, query in enumerate(queries):
+                started = time.perf_counter_ns()
+                search(query)
+                samples[s][q].append(time.perf_counter_ns() - started)
+    times = [[statistics.median(per_query) / 1000 for per_query in per_search] for per_search in samples]
+    return [{"median_us": round(statistics.median(t), 1), "mean_us": round(float(np.mean(t)), 1)} for t in times]
 
 
 def build_faiss_hnsw(vectors: np.ndarray, m: int, ef_construction: int):
@@ -92,14 +94,14 @@ def build_faiss_hnsw(vectors: np.ndarray, m: int, ef_construction: int):
     return index
 
 
-def _faiss_search(index, k: int):
-    return lambda query: index.search(query.reshape(1, -1), k)[1][0]
+def _faiss_search(index, k: int, params=None):
+    return lambda query: index.search(query.reshape(1, -1), k, params=params)[1][0]
 
 
-def _faiss_hnsw_count(index, k: int):
+def _faiss_hnsw_count(index, k: int, params):
     def count(query):
         faiss.cvar.hnsw_stats.reset()
-        index.search(query.reshape(1, -1), k)
+        index.search(query.reshape(1, -1), k, params=params)
         return faiss.cvar.hnsw_stats.ndis
 
     return count
@@ -137,19 +139,23 @@ def compare(vectors, queries, k=5, ef_values=EF_VALUES, ours: HNSW | None = None
                 theirs.search(query.reshape(1, -1), k)
                 exact.search(query.reshape(1, -1), k)
 
-        ours_points, faiss_points = [], []
+        # (method, ef, search, count) for every setting. FAISS's efSearch goes in per-search parameters, so the
+        # settings can be timed in turn without changing the index between calls
+        settings = []
         for ef in ef_values:
-            ours_points.append({
-                "ef": ef,
-                **_measure(lambda q: ours.search(q, k, ef=ef)[0], lambda q: ours.search(q, k, ef=ef)[2],
-                           queries, truth, rounds),
-            })
-            theirs.hnsw.efSearch = ef
-            faiss_points.append({
-                "ef": ef,
-                **_measure(_faiss_search(theirs, k), _faiss_hnsw_count(theirs, k), queries, truth, rounds),
-            })
-        exact_point = _measure(_faiss_search(exact, k), lambda q: len(vectors), queries, truth, rounds)
+            settings.append(("ours", ef, lambda q, ef=ef: ours.search(q, k, ef=ef)[0],
+                             lambda q, ef=ef: ours.search(q, k, ef=ef)[2]))
+        for ef in ef_values:
+            params = faiss.SearchParametersHNSW(efSearch=max(ef, k))
+            settings.append(("faiss_hnsw", ef, _faiss_search(theirs, k, params), _faiss_hnsw_count(theirs, k, params)))
+        settings.append(("exact", None, _faiss_search(exact, k), lambda q: len(vectors)))
+
+        times = _time_interleaved([search for _, _, search, _ in settings], queries, rounds)
+        measured = {"ours": [], "faiss_hnsw": [], "exact": []}
+        for (method, ef, search, count), timing in zip(settings, times):
+            point = {**_accuracy(search, count, queries, truth), **timing}
+            measured[method].append(point if ef is None else {"ef": ef, **point})
+        ours_points, faiss_points, exact_point = measured["ours"], measured["faiss_hnsw"], measured["exact"][0]
 
     return {
         "vectors": len(vectors),
