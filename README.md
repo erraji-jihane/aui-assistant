@@ -2,7 +2,7 @@
 
 Ask a question about Al Akhawayn University's policies, courses or campus life, and get an answer grounded in the official AUI documents, with the source passages shown.
 
-AUI's official information (catalog, student handbook, policies, academic calendar) is spread across dozens of PDFs. AUI Assistant turns those PDFs into a searchable knowledge base and answers students' questions with retrieval-augmented generation (RAG). The retrieval layer is a **Hierarchical Navigable Small World (HNSW) vector index implemented from scratch**, validated against brute-force search and benchmarked against FAISS. A built-in evaluation view measures retrieval quality (recall@k, MRR).
+AUI's official information (catalog, student handbook, policies, academic calendar) is spread across dozens of PDFs. AUI Assistant turns those PDFs into a searchable knowledge base and answers students' questions with retrieval-augmented generation (RAG). The retrieval layer is a **Hierarchical Navigable Small World (HNSW) vector index implemented from scratch**, validated against brute-force search and benchmarked against FAISS. A built-in evaluation view measures retrieval quality (recall@k, MRR), and a configuration study compares 72 combinations of chunking and search settings with paired tests and a Benjamini–Hochberg correction.
 
 Full product requirements: [docs/PRD.md](docs/PRD.md).
 
@@ -22,11 +22,11 @@ Personal project in active development, started October 2026.
 | M2 | Retrieval with FAISS + student chat UI | Done (hybrid search, answers cite their sources, follow-up questions work) |
 | M3 | HNSW from scratch replaces FAISS | Done (validated against exact search) |
 | M4 | Evaluation view (recall@k, MRR) | Done (32 labelled questions, the three searches compared) |
-| M5 | HNSW vs FAISS benchmark | Planned |
-| M6 | Configuration study with Benjamini–Hochberg correction | Planned |
+| M5 | HNSW vs FAISS benchmark | Done (same work per query as FAISS's HNSW; overtakes exact search between 5,000 and 10,000 vectors) |
+| M6 | Configuration study with Benjamini–Hochberg correction | Done (72 configurations; see the engineering notes) |
 | M7 | Public deployment | To do (database ready) |
 
-**Not built yet:** the HNSW vs FAISS benchmark, the configuration study, and deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. The evaluation page measures retrieval on a test set of 32 questions with known answers (see the engineering notes) and keeps a history of runs. Students rate each answer, and admins turn unhelpful answers into new test questions from the Feedback page.
+**Not built yet:** deployment. Today the app ingests documents, finds passages by meaning and by keywords, writes an answer that cites them, and keeps the conversation going with follow-up questions. The evaluation page measures retrieval on a test set of 32 questions with known answers (see the engineering notes) and keeps a history of runs. Students rate each answer, and admins turn unhelpful answers into new test questions from the Feedback page. Two more views under Evaluation benchmark the HNSW index against FAISS and run the configuration study.
 
 **Deployment plan (to do):**
 - [x] PostgreSQL on Neon, migrations applied
@@ -42,7 +42,7 @@ Personal project in active development, started October 2026.
         ▼
  API server (Node.js, Express, Prisma)  ──────►  PostgreSQL
         │  HTTP / JSON                           documents, chunks, embeddings,
-        │                                        feedback, evaluation runs
+        │                                        feedback, evaluation runs, studies
         ├──────────────────────────────────────►  Claude API (Haiku 5.5)
         │                                          rewrites follow-ups for search,
         │                                          writes the answer from the passages
@@ -54,11 +54,13 @@ Personal project in active development, started October 2026.
     /keyword-search   k best chunks for the words of a text (BM25, written from scratch)
     /query            everything one question needs in one call: token count, embedding, both searches
     /reindex          rebuilds the indexes (in memory) from Postgres after chunks change
+    /benchmark        our HNSW against FAISS's HNSW and exact search: recall@k and query time
+    /study/search     both searches over one chunking of the documents, in a temporary index
 ```
 
 - **API server** (`api/`): handles uploads, PDF text extraction, chunking, and all database access through Prisma. It calls the ML service over HTTP.
 - **ML service** (`ml/`): a Python service, because the embedding model, FAISS and the HNSW index all live in the Python ecosystem. It loads the model once at startup, embeds a whole document's chunks in one batched request, and keeps its search indexes in memory, built from Postgres.
-- **Web** (`web/`): an Ask page (a conversation with cited answers, PDF page numbers on every source, and a thumbs up or down on each turn), a knowledge-base page (upload, list, delete), an inspector that shows how each document was processed, an evaluation page with its run history, and a Feedback page for admins.
+- **Web** (`web/`): an Ask page (a conversation with cited answers, PDF page numbers on every source, and a thumbs up or down on each turn), a knowledge-base page (upload, list, delete), an inspector that shows how each document was processed, an Evaluation section (the test-set evaluation with its run history, the HNSW vs FAISS benchmark, and the configuration study), and a Feedback page for admins.
 
 ### Ingestion pipeline
 
@@ -146,7 +148,7 @@ Merging deep lists let passages that both searches ranked around 30th outrank a 
 
 Times vary from run to run; the comparison counts don't.
 
-Two findings. First, at 352 passages HNSW compares most of them and is slower than FAISS's brute force, which is optimized C++ against plain Python. HNSW's cost grows roughly with the logarithm of the collection size and brute force grows linearly, so the gap reverses on large collections; the M5 benchmark will measure where. Second, the standard neighbor heuristic cut nodes off the graph when vectors were identical (44 of 260 unreachable in a test), which is what uploading the same PDF twice would do. Keeping the closest skipped candidates as links (the paper's *keepPrunedConnections*) keeps every node reachable, at the cost of 20 to 35% more comparisons.
+Two findings. First, at 352 passages HNSW compares most of them and is slower than FAISS's brute force, which is optimized C++ against plain Python. HNSW's cost grows roughly with the logarithm of the collection size and brute force grows linearly, so the gap reverses on large collections; the M5 benchmark below measures where. Second, the standard neighbor heuristic cut nodes off the graph when vectors were identical (44 of 260 unreachable in a test), which is what uploading the same PDF twice would do. Keeping the closest skipped candidates as links (the paper's *keepPrunedConnections*) keeps every node reachable, at the cost of 20 to 35% more comparisons.
 
 **Most of the slowness was Windows, not the code.** On a laptop with a hybrid CPU (an Intel i5-1245U: 2 performance cores and 8 efficiency cores), Windows 11 moves any process that keeps the CPU busy for a few seconds onto the efficiency cores. Embedding a document did exactly that, and the ML service stayed there: every embedding ran about 3 times slower and every small NumPy call in HNSW about 5 times slower. The ML service now opts out at startup through the documented `SetProcessInformation` API (`ml/power.py`; it does nothing on other systems). Second, a search used to make four calls to the ML service, three of them one after another. Each round trip cost about 5 ms, and after a pause between questions each one waited for the CPU to wake up again. Now one call (`/query`) does it all. That call also returns each passage's similarity score, so the API no longer reads the stored embeddings, which had been 6 of the 8 ms of its database lookup.
 
@@ -174,6 +176,49 @@ The three questions hybrid misses at 5 results:
 - *How much is the registration fee?:* keyword search ranks the answer 3rd, but in the merge it ties with the passage meaning search ranked 3rd, loses the tie and comes 6th. Other tie-breaks were tested on all 32 questions: letting keyword results win ties, or alternating between the searches, answered fewer questions at 3 results (26 instead of 28) and didn't fix this one, and breaking ties by cosine similarity changed nothing. So meaning results still win ties.
 - *What GPA do I need to join the honors program?:* every search returns the passage on keeping a 3.5 GPA once in the program. It has the right number, but the label counts only the passage on who can apply.
 
+**Our HNSW does the same work per query as FAISS's HNSW, and is 5 to 12 times slower (M5).** The benchmark (Evaluation → HNSW vs FAISS, or `POST /api/benchmark`) builds FAISS's `IndexHNSWFlat` with the same settings (M = 16, efConstruction = 200, inner product) over the same vectors, and searches it and our index with the 32 test-set questions. Both are scored against exact search on recall@5 and top-1, and both count how many vectors each query is compared with. Timing runs on one thread, after a warm-up, with the settings interleaved over 5 rounds so a CPU speeding up or heating mid-run hits them all alike. On the handbook (352 passages):
+
+| efSearch | Our recall@5 | FAISS HNSW recall@5 | Ours compared | FAISS compared | Our median time | FAISS median time |
+|---|---|---|---|---|---|---|
+| 5 | 0.981 | 0.944 | 109 | 87 | 122 µs | 13 µs |
+| 10 | 0.994 | 0.988 | 148 | 120 | 179 µs | 15 µs |
+| 20 | 1.000 | 1.000 | 203 | 173 | 272 µs | 22 µs |
+| **50** (default) | **1.000** | **1.000** | **285** | **264** | **472 µs** | **40 µs** |
+| 100 | 1.000 | 1.000 | 332 | 327 | 689 µs | 71 µs |
+| 200 | 1.000 | 1.000 | 351 | 361 | 922 µs | 151 µs |
+
+Exact search (FAISS `IndexFlatIP`) compares all 352 in 22 µs. Both graphs compare about the same number of vectors (ours 8% more at efSearch 50, partly from keeping pruned links), so the algorithm matches. The time gap is Python's loop and NumPy call overhead against FAISS's C++, not extra work.
+
+To find where HNSW beats exact search, `python benchmark.py` in `ml/` grows the collection with synthetic vectors and times all three at efSearch 50. Each synthetic vector is a random point between a real chunk embedding and one of its 10 nearest neighbors, plus a little noise. Purely random vectors would all be about equally far apart, which no real collection is, and HNSW depends on the neighborhoods real data has. The results are committed in [eval/benchmarks/hnsw-scaling.json](eval/benchmarks/hnsw-scaling.json):
+
+| Vectors | Our recall@5 | FAISS HNSW recall@5 | Ours compared | Our time | FAISS HNSW time | Exact time | Our build |
+|---|---|---|---|---|---|---|---|
+| 352 | 1.000 | 1.000 | 263 | 456 µs | 39 µs | 21 µs | 0.7 s |
+| 1,000 | 1.000 | 1.000 | 366 | 654 µs | 79 µs | 94 µs | 3.3 s |
+| 2,000 | 1.000 | 1.000 | 382 | 621 µs | 67 µs | 119 µs | 6.7 s |
+| 5,000 | 0.994 | 0.994 | 346 | 640 µs | 88 µs | 508 µs | 20 s |
+| **10,000** | **1.000** | **1.000** | **359** | **650 µs** | **92 µs** | **1,114 µs** | **40 s** |
+| 20,000 | 0.919 | 0.956 | 355 | 704 µs | 117 µs | 2,540 µs | 78 s |
+| 50,000 | 0.913 | 0.963 | 386 | 686 µs | 133 µs | 6,558 µs | 228 s |
+
+HNSW's work stays flat, at 350 to 390 comparisons whatever the size, while exact search's grows with the collection. Our HNSW overtakes exact search between 5,000 and 10,000 vectors, and FAISS's between 352 and 1,000. Two costs come with it: building takes minutes at 50,000 vectors (FAISS: 19 s), and at efSearch 50 recall drops to about 0.92 from 20,000 vectors (FAISS keeps 0.96), so a large collection would need a wider beam. At the handbook's size, exact search would be faster, and HNSW is there to learn from and for collections that grow.
+
+**Changing the chunk size, overlap or k didn't make retrieval measurably better (M6).** The configuration study (Evaluation → Configuration study, or `POST /api/study`) re-chunks every document under each combination of chunk size (80, 120, 160, 200 words), overlap (0, 20, 40 words), k (3, 5, 10) and efSearch (10, 50): 72 configurations. It embeds each chunking into a temporary index and scores the 32 test-set questions with the same hybrid search as the Ask page. The labels are quotes, so they find the passages that answer under any chunking. Each configuration is compared with today's settings (120 words, overlap 20, k 5, efSearch 50) on the same questions with a paired permutation test, and the p-values are corrected for testing 71 configurations with Benjamini–Hochberg, which keeps the expected share of false discoveries at 5%. Embeddings are cached by text, so a second study takes about 40 s.
+
+| At efSearch 50 | Passages | Over the token limit | Answered at k 5 | MRR@5 | MRR p | Recall@5 |
+|---|---|---|---|---|---|---|
+| 80 words, overlap 20 | 586 | 0 | 26 of 32 | 0.63 | 0.60 | 0.71 |
+| **120 words, overlap 20** (current) | **352** | **1** | **29 of 32** | **0.67** | | **0.83** |
+| 160 words, overlap 20 | 251 | 11 | 30 of 32 | 0.71 | 0.56 | 0.79 |
+| 200 words, overlap 0 | 176 | 66 (38%) | 28 of 32 | 0.77 | 0.12 | 0.82 |
+| 200 words, overlap 20 | 196 | 83 (42%) | 29 of 32 | 0.76 | 0.31 | 0.82 |
+
+- **MRR:** no configuration differs from today's settings, even before correction (smallest p = 0.08). 200-word chunks score highest (0.77 against 0.67) though 38 to 42% of them are longer than the model reads and lose their end. The test can't tell that apart from chance on 32 questions.
+- **Recall:** 18 configurations differ before correction (4 better, 14 worse) and 10 after it, all worse. Each of the 10 has k 3 or 5 with 80- or 120-word chunks, mostly at overlap 40. Part of that is how recall is counted here: with more overlap, a quote lands in two passages and both count as answers, so a small k finds a smaller share of them. The 4 better ones all use k 10, which shows more passages.
+- **efSearch 10 and 50 give identical results** at every chunking: with at most 878 passages, both beams find the same neighbors.
+
+So the settings stay as they are. 200-word chunks are worth testing again on a larger test set, where a 0.1 difference in MRR would be detectable. They would need either an embedding model that reads more than 256 tokens or splitting on sentence boundaries.
+
 **Follow-ups are rewritten before they're searched, because on their own they find the wrong passages.** In a conversation about cars on campus, the follow-up "And what about freshmen?" searched as written returns course-level and attendance passages (top score 0.52). Rewritten as "What are the rules for having a car on campus as a freshman?", it returns the driving and parking regulations (top score 0.65).
 
 ## Run it locally
@@ -188,7 +233,7 @@ npm install
 cp .env.example .env        # then set DATABASE_URL and ANTHROPIC_API_KEY
 npx prisma migrate dev      # creates the tables
 npm run dev
-npm test                    # optional: unit tests for the evaluation metrics
+npm test                    # optional: unit tests (evaluation metrics, chunking, study statistics)
 ```
 
 **2. ML service** (port 8000). The first start downloads the embedding model (about 90 MB).
@@ -200,7 +245,8 @@ source .venv/Scripts/activate   # Windows (Git Bash); on macOS/Linux: source .ve
 pip install -r requirements.txt
 cp .env.example .env            # then set DATABASE_URL, the same database as the API
 uvicorn main:app --reload --port 8000
-python -m unittest discover -s tests   # optional: HNSW checked against brute-force search (~20 s)
+python -m unittest discover -s tests   # optional: HNSW against brute force, the benchmark, the study search (~30 s)
+python benchmark.py                    # optional: HNSW vs FAISS from 352 to 50,000 vectors (~7 min), writes eval/benchmarks/
 ```
 
 **3. Web app** (port 5173)
@@ -211,7 +257,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. With the student handbook uploaded, the Evaluation page runs the 32-question test set. `GET http://localhost:4000/api/health` reports whether the API and the ML service are both up.
+Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. With the student handbook uploaded, the Evaluation page runs the 32-question test set, the HNSW vs FAISS benchmark and the configuration study. `GET http://localhost:4000/api/health` reports whether the API and the ML service are both up.
 
 ## API
 
@@ -230,12 +276,17 @@ Open http://localhost:5173, upload a PDF, then ask about it from the Ask page. W
 | `POST` | `/api/evaluation/test-sets/:id/questions` | Add a question to a test set (JSON: `question`, `kind`: `exact` or `meaning`, `answers`: quotes from the passages that answer it, optional `feedbackId`, then marked as added). 422 lists any quote found in no passage, 409 for a question already in the set |
 | `POST` | `/api/evaluation/run` | Run a test set through every search mode and score it: recall@k and MRR for each question and overall (JSON: `testSet`, the file name without `.json`, optional `k`, default 5). The run is saved to the history |
 | `GET` | `/api/evaluation/runs` | Past runs of a test set, newest first, with their scores, per-question ranks, settings and git commit (`?testSet=student-handbook`) |
+| `POST` | `/api/benchmark` | Our HNSW against FAISS's HNSW and exact search on the current documents, with a test set's questions as queries: recall@k, top-1, vectors compared and median time at each efSearch (JSON: `testSet`, optional `k`, default 5) |
+| `GET` | `/api/benchmark/scaling` | The committed scaling results from `ml/benchmark.py` (404 until it has been run) |
+| `POST` | `/api/study` | Start a configuration study in the background and return it at once with 202 (JSON: `testSet`, optional `chunkSizes`, `overlaps`, `ks`, `efSearches`; today's settings are always added). 409 while another study runs |
+| `GET` | `/api/study` | The latest 20 studies, newest first, with their progress |
+| `GET` | `/api/study/:id` | One study with its results: every configuration's scores per question, and its paired test against today's settings (p and Benjamini–Hochberg q, for MRR and recall) |
 | `POST` | `/api/feedback` | Save a verdict on one turn (JSON: `question`, `searchQuery`, `helpful`, `answer` or null, `sources`: `{ documentId, filename, chunkIndex, pageStart, pageEnd }`, optional `comment`). Returns its `id` |
 | `PATCH` | `/api/feedback/:id` | Change the vote (`helpful`) or add a `comment` |
 | `GET` | `/api/feedback` | The latest 200 verdicts, newest first, with counts (optional `?helpful=false`, and `?status=OPEN`, `ADDED`, `MISSING` or `DISMISSED`) |
 | `PATCH` | `/api/feedback/:id/review` | An admin's review: `status` `MISSING`, `DISMISSED` or back to `OPEN` (`ADDED` is set only by adding the question to a test set) |
 
-ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, `POST /query` takes `{ "text": "...", "k": 5 }` (optional `parts` to embed instead of the whole text, and `ef_search`) and returns the token count, embeddings, both searches' results and each found passage's similarity, and `POST /reindex` rebuilds the indexes. Interactive docs are at http://localhost:8000/docs.
+ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST /search` takes `{ "vectors": [...], "k": 5 }` (optional `ef_search`, HNSW's beam width, default 50, and `exact: true` to compare with every chunk instead), `POST /keyword-search` takes `{ "text": "...", "k": 5 }`, `POST /query` takes `{ "text": "...", "k": 5 }` (optional `parts` to embed instead of the whole text, and `ef_search`) and returns the token count, embeddings, both searches' results and each found passage's similarity, `POST /reindex` rebuilds the indexes, `POST /benchmark` takes `{ "queries": [...], "k": 5 }` (optional `ef_values`), and `POST /study/search` takes `{ "chunks": [...], "queries": [...], "k_values": [...], "ef_values": [...] }` and searches those chunks without touching the live index. Interactive docs are at http://localhost:8000/docs.
 
 ## Project structure
 
@@ -243,7 +294,7 @@ ML service: `POST /embed` and `POST /tokenize` take `{ "texts": [...] }`, `POST 
 api/    Express + Prisma API (routes → controllers → services)
 ml/     FastAPI embedding and search service
 web/    React + Vite + Tailwind frontend
-eval/   Test sets: questions with the passages that answer them
+eval/   Test sets: questions with the passages that answer them; benchmarks/ holds measured results
 docs/   Product requirements (PRD.md)
 ```
 
