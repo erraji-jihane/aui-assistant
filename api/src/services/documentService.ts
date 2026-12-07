@@ -19,21 +19,24 @@ export function cleanText(text: string) {
 
 const splitWords = (text: string) => text.split(/\s+/).filter(Boolean);
 
-// The words [start, end) of each chunk: CHUNK_SIZE words, each chunk repeating the last
-// CHUNK_OVERLAP words of the one before
-function chunkRanges(wordCount: number): [number, number][] {
+// The words [start, end) of each chunk: `size` words (CHUNK_SIZE by default), each chunk repeating the
+// last `overlap` words of the one before. Only the configuration study passes other values
+function chunkRanges(wordCount: number, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP): [number, number][] {
+  if (!Number.isInteger(size) || !Number.isInteger(overlap) || size < 1 || overlap < 0 || overlap >= size) {
+    throw new RangeError(`Chunks of ${size} words can't overlap by ${overlap}`);
+  }
   const ranges: [number, number][] = [];
-  const step = CHUNK_SIZE - CHUNK_OVERLAP;
+  const step = size - overlap;
   for (let i = 0; i < wordCount; i += step) {
-    ranges.push([i, Math.min(i + CHUNK_SIZE, wordCount)]);
-    if (i + CHUNK_SIZE >= wordCount) break;
+    ranges.push([i, Math.min(i + size, wordCount)]);
+    if (i + size >= wordCount) break;
   }
   return ranges;
 }
 
-export function chunkText(text: string): string[] {
+export function chunkText(text: string, size = CHUNK_SIZE, overlap = CHUNK_OVERLAP): string[] {
   const words = splitWords(text);
-  const chunks = chunkRanges(words.length).map(([start, end]) => words.slice(start, end).join(" "));
+  const chunks = chunkRanges(words.length, size, overlap).map(([start, end]) => words.slice(start, end).join(" "));
   return chunks.length > 0 ? chunks : [""];
 }
 

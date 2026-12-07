@@ -52,3 +52,14 @@ test("a chunk's pages are the first and last it covers", () => {
 test("empty text gives one empty chunk", () => {
   assert.deepEqual(chunkWithPages(""), [{ content: "", pageStart: null, pageEnd: null }]);
 });
+
+test("chunkText takes another size and overlap, for the configuration study", () => {
+  const words = Array.from({ length: 10 }, (_, i) => `w${i}`).join(" ");
+  assert.deepEqual(chunkText(words, 4, 1), ["w0 w1 w2 w3", "w3 w4 w5 w6", "w6 w7 w8 w9"]);
+  assert.deepEqual(chunkText(words, 5, 0), ["w0 w1 w2 w3 w4", "w5 w6 w7 w8 w9"]);
+});
+
+test("an overlap as long as the chunk is refused, since the chunker would never move on", () => {
+  assert.throws(() => chunkText("a b c", 3, 3), RangeError);
+  assert.throws(() => chunkText("a b c", 0, 0), RangeError);
+});
