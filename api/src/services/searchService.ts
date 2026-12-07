@@ -58,7 +58,7 @@ async function runSearches(query: string) {
 // With k up to 20, chunks both searches nominated come first, then the rest alternate between the two
 // searches by rank. Merging deeper lists did worse: chunks that both searches ranked 30th outranked a
 // chunk one search ranked first, which is exactly the course-code or phone-number match hybrid is for
-function fuse(k: number, ...rankings: string[][]) {
+export function fuse(k: number, ...rankings: string[][]) {
   const fused = new Map<string, number>();
   for (const ranking of rankings) {
     ranking.slice(0, k).forEach((id, i) => fused.set(id, (fused.get(id) ?? 0) + 1 / (RRF_K + i + 1)));
