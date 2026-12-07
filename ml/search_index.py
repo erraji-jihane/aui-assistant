@@ -8,6 +8,7 @@ import faiss
 import numpy as np
 import psycopg
 
+import benchmark
 from hnsw import HNSW
 from keyword_index import KeywordIndex
 
@@ -127,3 +128,9 @@ class SearchIndex:
             },
             "similarity": {ids[p]: float(sim) for p, sim in zip(positions, best)},
         }
+
+    def benchmark(self, queries: np.ndarray, k: int, ef_values: list[int]) -> dict:
+        """Our HNSW against FAISS's HNSW and exact search on the indexed chunks (see benchmark.py). The live
+        graph is reused, so the numbers describe the index the Ask page searches."""
+        state = self._state
+        return benchmark.compare(state.vectors, queries, k=k, ef_values=ef_values, ours=state.hnsw)

@@ -1,10 +1,12 @@
 import logging
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from benchmark import EF_VALUES
 from embedder import Embedder
 from power import opt_out_of_power_throttling
 from search_index import EMBEDDING_DIMS, SearchIndex
@@ -99,6 +101,12 @@ class QueryResponse(BaseModel):
     indexed: int
 
 
+class BenchmarkRequest(BaseModel):
+    queries: list[str] = Field(min_length=1, max_length=500)  # questions, embedded like a search
+    k: int = Field(default=5, ge=1, le=50)
+    ef_values: list[Annotated[int, Field(ge=1, le=1000)]] = Field(default=EF_VALUES, min_length=1, max_length=12)
+
+
 class ReindexResponse(BaseModel):
     indexed: int
     hnsw: dict  # how the graph came out: nodes per layer, links per node, build time
@@ -161,6 +169,17 @@ def query(request: QueryRequest):
         **index.query(vectors, request.text, request.k, request.ef_search),
         "indexed": index.size,
     }
+
+
+@app.post("/benchmark")
+def run_benchmark(request: BenchmarkRequest):
+    """Our HNSW vs FAISS's HNSW and exact search on the indexed chunks: recall@k and query time at each
+    efSearch (see benchmark.py). Takes a few seconds: every query is timed several times."""
+    if index.size is None:
+        raise HTTPException(status_code=503, detail="Search index is not loaded")
+    if index.size == 0:
+        raise HTTPException(status_code=409, detail="Nothing is indexed yet: upload a document first")
+    return index.benchmark(embedder.embed(request.queries), request.k, sorted(set(request.ef_values)))
 
 
 @app.post("/reindex", response_model=ReindexResponse)
