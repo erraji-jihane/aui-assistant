@@ -10,7 +10,7 @@ import { findDuplicate, formatTestSet, questionId, type NewQuestion } from "./te
 import { markAdded, reviewError } from "./feedbackService";
 
 // Test sets live in eval/ at the repository root, one JSON file each (format in eval/README.md)
-const TEST_SET_DIR = path.resolve(__dirname, "../../../eval");
+export const TEST_SET_DIR = path.resolve(__dirname, "../../../eval");
 const TEST_SET_ID = /^[a-z0-9-]+$/; // the file name without .json; also keeps paths inside TEST_SET_DIR
 const KINDS: Kind[] = ["exact", "meaning"];
 const PREVIEW_CHARS = 160;
@@ -27,7 +27,7 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 // null when there's no such test set
-async function readTestSet(id: string): Promise<TestSet | null> {
+export async function readTestSet(id: string): Promise<TestSet | null> {
   if (!TEST_SET_ID.test(id)) return null;
   let raw: string;
   try {
