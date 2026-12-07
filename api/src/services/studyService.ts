@@ -10,6 +10,7 @@ import { benjaminiHochberg, mean, pairedPermutationTest } from "./studyStats";
 
 export const ALPHA = 0.05; // the false discovery rate the correction keeps to, and the uncorrected threshold
 const STUDY_HISTORY = 20;
+const PERMUTATION_SEED = 1;
 
 export type Metric = "mrr" | "recall";
 const METRICS: Metric[] = ["mrr", "recall"];
@@ -90,9 +91,10 @@ export function compareWithBaseline(configs: ConfigScores[]) {
   const tests = Object.fromEntries(
     METRICS.map((metric) => {
       const base = pick(metric === "mrr" ? baseline.rr : baseline.recall);
-      const raw = others.map((c, i) => {
+      const raw = others.map((c) => {
         const values = pick(metric === "mrr" ? c.rr : c.recall);
-        const { p, exact, nonZero } = pairedPermutationTest(values.map((v, j) => v - base[j]), i + 1);
+        // One seed for every test, so two configurations with the same differences get the same p-value
+        const { p, exact, nonZero } = pairedPermutationTest(values.map((v, j) => v - base[j]), PERMUTATION_SEED);
         return { difference: mean(values) - mean(base), p, differing: nonZero, exact };
       });
       const q = benjaminiHochberg(raw.map((t) => t.p));
