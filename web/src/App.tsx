@@ -4,10 +4,14 @@ import DocumentsPage from "./pages/DocumentsPage";
 import InspectorPage from "./pages/InspectorPage";
 import AskPage from "./pages/AskPage";
 import EvaluationPage from "./pages/EvaluationPage";
+import BenchmarkPage from "./pages/BenchmarkPage";
 import FeedbackPage from "./pages/FeedbackPage";
+import EvaluationTabs from "./components/EvaluationTabs";
+import { EVALUATION_TABS, type EvaluationTab } from "./lib/evaluationTabs";
 
-// Tiny hash router: "#/ask" opens search, "#/evaluation" the evaluation, "#/feedback" students' feedback,
-// "#/inspect/<id>" the Inspector, anything else the Documents view
+// Tiny hash router: "#/ask" opens search, "#/evaluation" the evaluation (its other views under
+// "#/evaluation/..."), "#/feedback" students' feedback, "#/inspect/<id>" the Inspector, anything else the
+// Documents view
 function useHash() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => {
@@ -18,11 +22,21 @@ function useHash() {
   return hash;
 }
 
+function EvaluationView(props: { tab: EvaluationTab }) {
+  return (
+    <>
+      <EvaluationTabs current={props.tab} />
+      {props.tab === "#/evaluation/benchmark" ? <BenchmarkPage /> : <EvaluationPage />}
+    </>
+  );
+}
+
 function App() {
   const hash = useHash();
   const inspectId = hash.startsWith("#/inspect/") ? hash.slice("#/inspect/".length) : null;
   const asking = hash === "#/ask";
-  const evaluating = hash === "#/evaluation";
+  const evaluationTab = EVALUATION_TABS.find((tab) => tab.href === hash)?.href ?? null;
+  const evaluating = evaluationTab !== null;
   const reviewing = hash === "#/feedback";
 
   const navLink = (href: string, label: string, active: boolean) => (
@@ -59,8 +73,8 @@ function App() {
           <InspectorPage id={inspectId} />
         ) : asking ? (
           <AskPage />
-        ) : evaluating ? (
-          <EvaluationPage />
+        ) : evaluationTab ? (
+          <EvaluationView tab={evaluationTab} />
         ) : reviewing ? (
           <FeedbackPage />
         ) : (
