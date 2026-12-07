@@ -9,6 +9,8 @@ import searchRouter from "./routes/search";
 import evaluationRouter from "./routes/evaluation";
 import feedbackRouter from "./routes/feedback";
 import benchmarkRouter from "./routes/benchmark";
+import studyRouter from "./routes/study";
+import { failInterruptedStudies } from "./services/studyService";
 
 
 dotenv.config();
@@ -24,8 +26,11 @@ app.use("/api", searchRouter);
 app.use("/api", evaluationRouter);
 app.use("/api", feedbackRouter);
 app.use("/api", benchmarkRouter);
+app.use("/api", studyRouter);
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
+  // A study runs inside this process, so one still marked running was cut off by a restart
+  failInterruptedStudies();
 });
