@@ -32,6 +32,7 @@ from hnsw import DEFAULT_EF_CONSTRUCTION, DEFAULT_M, HNSW
 
 EF_VALUES = [5, 10, 20, 50, 100, 200]
 ROUNDS = 5  # each query is timed this many times and the median kept, so one slow run doesn't count
+WARM_UP_SECONDS = 0.3
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 SCALING_RESULTS = REPO_DIR / "eval" / "benchmarks" / "hnsw-scaling.json"
@@ -126,6 +127,15 @@ def compare(vectors, queries, k=5, ef_values=EF_VALUES, ours: HNSW | None = None
         build["faiss_hnsw_seconds"] = round(time.perf_counter() - started, 3)
         exact = faiss.IndexFlatIP(vectors.shape[1])
         exact.add(vectors)
+
+        # A few hundred milliseconds of searching before anything is timed. Otherwise the first setting
+        # measured runs while the CPU is still raising its clock, and looks slower than it is
+        warm_until = time.perf_counter() + WARM_UP_SECONDS
+        while time.perf_counter() < warm_until:
+            for query in queries:
+                ours.search(query, k)
+                theirs.search(query.reshape(1, -1), k)
+                exact.search(query.reshape(1, -1), k)
 
         ours_points, faiss_points = [], []
         for ef in ef_values:
