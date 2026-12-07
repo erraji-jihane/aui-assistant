@@ -10,6 +10,7 @@ from benchmark import EF_VALUES
 from embedder import Embedder
 from power import opt_out_of_power_throttling
 from search_index import EMBEDDING_DIMS, SearchIndex
+from study import EmbeddingCache, search_chunking
 
 load_dotenv()
 
@@ -21,6 +22,7 @@ FAST_CORES = opt_out_of_power_throttling()
 # Load once at startup, not on every request (loading takes seconds)
 embedder = Embedder()
 index = SearchIndex()
+study_cache = EmbeddingCache()
 
 
 @asynccontextmanager
@@ -107,6 +109,13 @@ class BenchmarkRequest(BaseModel):
     ef_values: list[Annotated[int, Field(ge=1, le=1000)]] = Field(default=EF_VALUES, min_length=1, max_length=12)
 
 
+class StudySearchRequest(BaseModel):
+    chunks: list[str] = Field(min_length=1, max_length=20_000)  # one chunking of every document
+    queries: list[str] = Field(min_length=1, max_length=500)
+    k_values: list[Annotated[int, Field(ge=1, le=50)]] = Field(min_length=1, max_length=10)
+    ef_values: list[Annotated[int, Field(ge=1, le=1000)]] = Field(min_length=1, max_length=10)
+
+
 class ReindexResponse(BaseModel):
     indexed: int
     hnsw: dict  # how the graph came out: nodes per layer, links per node, build time
@@ -180,6 +189,14 @@ def run_benchmark(request: BenchmarkRequest):
     if index.size == 0:
         raise HTTPException(status_code=409, detail="Nothing is indexed yet: upload a document first")
     return index.benchmark(embedder.embed(request.queries), request.k, sorted(set(request.ef_values)))
+
+
+@app.post("/study/search")
+def study_search(request: StudySearchRequest):
+    """The configuration study's searches over one chunking of the documents (see study.py). Builds its own
+    embeddings and indexes in memory; the live index isn't touched."""
+    return search_chunking(embedder, study_cache, request.chunks, request.queries,
+                           sorted(set(request.k_values)), sorted(set(request.ef_values)))
 
 
 @app.post("/reindex", response_model=ReindexResponse)
