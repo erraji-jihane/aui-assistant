@@ -56,12 +56,12 @@ AUI's official information (course catalog, academic policies, student handbook,
 
 ## 8. Success Criteria (MVP done when)
 
-- [ ] Custom HNSW returns correct top-1 neighbor on 95%+ of queries when efSearch is high.
+- [x] Custom HNSW returns correct top-1 neighbor on 95%+ of queries when efSearch is high.
 - [ ] A student can ask a question and get a grounded answer with citations in under 5 seconds.
-- [ ] The chat interface handles follow-up questions within a session.
-- [ ] Evaluation view shows recall@k and MRR on a 30+ question test set.
-- [ ] Benchmark chart shows HNSW and FAISS on the same axes.
-- [ ] Configuration study runs ≥10 configs and produces a BH-corrected results table.
+- [x] The chat interface handles follow-up questions within a session.
+- [x] Evaluation view shows recall@k and MRR on a 30+ question test set.
+- [x] Benchmark chart shows HNSW and FAISS on the same axes.
+- [x] Configuration study runs ≥10 configs and produces a BH-corrected results table.
 - [ ] The site is publicly hosted and reachable from any device.
 - [ ] Repo runs from a clean clone with documented setup steps.
 
