@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FinishReason, type GenerateContentResponse } from "@google/genai";
-import { describeAnswerError, toAnswer, toParts } from "./answerService";
+import { answerFromPassages, describeAnswerError, standaloneQuestion, toAnswer, toParts } from "./answerService";
 
 const passages = [
   { filename: "handbook.pdf", chunkIndex: 35, pageStart: 22, pageEnd: 23, content: "Only AUI vehicles and those\nauthorized in writing may enter campus." },
@@ -81,10 +81,12 @@ test("a cut-off, blocked or empty reply is an error", () => {
   assert.throws(() => toAnswer({ promptFeedback: { blockReason: "SAFETY" } } as unknown as GenerateContentResponse, passages, "m"), /declined/);
 });
 
-test("without a key, the page is told to set GEMINI_API_KEY", () => {
+test("without a key, nothing is sent and the page is told to set GEMINI_API_KEY", async () => {
   const saved = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   try {
+    await assert.rejects(answerFromPassages("When does the library open?", passages), /GEMINI_API_KEY isn't set/);
+    await assert.rejects(standaloneQuestion([{ question: "a", answer: "b" }], "c"), /GEMINI_API_KEY isn't set/);
     assert.match(describeAnswerError(new Error("anything")), /GEMINI_API_KEY isn't set/);
   } finally {
     if (saved !== undefined) process.env.GEMINI_API_KEY = saved;

@@ -56,9 +56,12 @@ function pageLabel(passage: Passage) {
   return passage.pageStart === passage.pageEnd ? `page ${passage.pageStart}` : `pages ${passage.pageStart}-${passage.pageEnd}`;
 }
 
-// Created per call, not at import time: .env may not be loaded yet when this file is imported
+// Created per call, not at import time: .env may not be loaded yet when this file is imported.
+// Without a key the SDK would look for Google Cloud credentials instead, so it stops here
 function client() {
-  return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) throw new Error("GEMINI_API_KEY isn't set");
+  return new GoogleGenAI({ apiKey });
 }
 
 function answerModel() {
@@ -188,7 +191,7 @@ export function toParts(json: string, passages: Passage[]): AnswerPart[] {
 
 // A message for the page. The passages still show when the answer can't be written
 export function describeAnswerError(err: unknown) {
-  if (!process.env.GEMINI_API_KEY) {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
     return "Written answers are off: GEMINI_API_KEY isn't set in api/.env.";
   }
   if (err instanceof ApiError) {
