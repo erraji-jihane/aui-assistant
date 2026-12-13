@@ -43,7 +43,7 @@ Personal project in active development, started October 2026.
  API server (Node.js, Express, Prisma)  ──────►  PostgreSQL
         │  HTTP / JSON                           documents, chunks, embeddings,
         │                                        feedback, evaluation runs, studies
-        ├──────────────────────────────────────►  Claude API (Haiku 5.5)
+        ├──────────────────────────────────────►  Gemini API (3.5 Flash-Lite)
         │                                          rewrites follow-ups for search,
         │                                          writes the answer from the passages
         ▼
@@ -82,7 +82,7 @@ Two searches run on every question, because each one finds what the other misses
 5. **Search by keywords:** the text is split into lowercase words without stopwords ("What is FYE 1101?" → `fye`, `1101`), and BM25 scores each passage by how many of those words it contains, how rare they are across passages, and how long the passage is.
 6. **Combine:** each search nominates its top k passages, and Reciprocal Rank Fusion merges them by rank, not score, because the two scores aren't on the same scale. Passages both searches chose come first, then the best of each.
 7. **Look up:** Express finds the winning chunk IDs in Postgres and adds the text, the document name and the pages. The similarity score shown with each passage comes from the ML service, which holds every vector in memory, so the stored embeddings aren't read.
-8. **Answer:** the passages and the question go to Claude. Each passage is sent as its own document with the Citations feature on, so the response quotes the exact text it used and points back to that passage.
+8. **Answer:** the passages and the question go to Gemini. Each passage is sent as a numbered document, and the answer comes back as JSON in a fixed schema: its parts, each with the documents it relies on and a quote from each. The API keeps a citation only if its quote really is in that passage (spacing aside), so a source can't be invented.
 
 If the answer can't be written (no API key, or the API is unreachable), the page still shows the passages.
 
@@ -90,8 +90,8 @@ If the answer can't be written (no API key, or the API is unreachable), the page
 
 The Ask page is a conversation. The browser keeps it (in the tab's session storage) and sends the earlier turns with each new question, so the API stays stateless.
 
-1. **Rewrite for search:** a follow-up such as "And what about freshmen?" is rewritten by Claude, using the conversation, into a question that stands on its own ("What are the rules for having a car on campus as a freshman?"). That question is what gets embedded and searched. The page shows it under the question.
-2. **Answer with context:** the earlier turns go to Claude as plain messages, and only the latest question carries the passages as cited documents, so each citation still points to a passage on the page.
+1. **Rewrite for search:** a follow-up such as "And what about freshmen?" is rewritten by Gemini, using the conversation, into a question that stands on its own ("What are the rules for having a car on campus as a freshman?"). That question is what gets embedded and searched. The page shows it under the question.
+2. **Answer with context:** the earlier turns go to Gemini as plain messages, and only the latest question carries the passages as cited documents, so each citation still points to a passage on the page.
 
 Only the last 6 turns are sent. Long pasted text isn't rewritten, and if the rewrite fails the question is searched as written.
 
@@ -230,10 +230,10 @@ Requirements: Node.js 20+, Python 3.11+, PostgreSQL.
 ```bash
 cd api
 npm install
-cp .env.example .env        # then set DATABASE_URL and ANTHROPIC_API_KEY
+cp .env.example .env        # then set DATABASE_URL and GEMINI_API_KEY (free at aistudio.google.com/apikey)
 npx prisma migrate dev      # creates the tables
 npm run dev
-npm test                    # optional: unit tests (evaluation metrics, chunking, study statistics)
+npm test                    # optional: unit tests (evaluation metrics, chunking, study statistics, answer citations)
 ```
 
 **2. ML service** (port 8000). The first start downloads the embedding model (about 90 MB).
@@ -300,4 +300,4 @@ docs/   Product requirements (PRD.md)
 
 ## Tech stack
 
-TypeScript, React 19, Vite, Tailwind CSS · Node.js, Express 5, Prisma 6, multer, pdf-parse · PostgreSQL · Python, FastAPI, sentence-transformers (all-MiniLM-L6-v2), HNSW and BM25 (both written from scratch), FAISS (exact search, the reference) · Claude API (Haiku 5.5, Citations).
+TypeScript, React 19, Vite, Tailwind CSS · Node.js, Express 5, Prisma 6, multer, pdf-parse · PostgreSQL · Python, FastAPI, sentence-transformers (all-MiniLM-L6-v2), HNSW and BM25 (both written from scratch), FAISS (exact search, the reference) · Gemini API (3.5 Flash-Lite, structured output).
