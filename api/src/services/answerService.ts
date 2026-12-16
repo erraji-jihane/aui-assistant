@@ -56,12 +56,16 @@ function pageLabel(passage: Passage) {
   return passage.pageStart === passage.pageEnd ? `page ${passage.pageStart}` : `pages ${passage.pageStart}-${passage.pageEnd}`;
 }
 
+// The free tier often answers 503 "high demand" for a moment. A few quick retries ride that out,
+// and keep the slowest answer within a few seconds. 503 and 429 are in the SDK's default retry list
+const RETRY = { attempts: 3, initialDelay: 1, maxDelay: 4 };
+
 // Created per call, not at import time: .env may not be loaded yet when this file is imported.
 // Without a key the SDK would look for Google Cloud credentials instead, so it stops here
 function client() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("GEMINI_API_KEY isn't set");
-  return new GoogleGenAI({ apiKey });
+  return new GoogleGenAI({ apiKey, httpOptions: { retryOptions: RETRY } });
 }
 
 function answerModel() {
