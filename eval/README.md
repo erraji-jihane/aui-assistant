@@ -33,3 +33,14 @@ The Feedback page can add a question to a test set: from a student's unhelpful a
 ## Checking labels
 
 The evaluation reports every quote it can't find in any passage (a typo, or a document that isn't uploaded). A question whose quotes all go unfound is skipped, not scored as a miss.
+
+## Answer support
+
+`python eval/answer_support.py --summary` recounts the recorded run of 16 December 2026
+(`benchmarks/answer-support.json`). Without `--summary` it asks all 32 questions again through
+the live API; answers vary slightly between runs.
+
+The script checks whether a cited passage holds a labelled quote, not whether the answer's
+wording is correct. Answers citing other passages or none were looked at by hand: campus
+security was correct, the SSE extension was wrong (2427 instead of 2114), and the campus
+shuttle answer was not checked (it said "not found" when asked again).
